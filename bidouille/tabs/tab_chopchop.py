@@ -57,9 +57,7 @@ class ChopChopTab(QWidget):
 
     def set_project(self, project):
         self._pbip = str(project.pbip)
-        self._pending = self._pbip
-        if self.isVisible():
-            self._apply()
+        self.reload()
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -74,6 +72,8 @@ class ChopChopTab(QWidget):
         self._pending = self._pbip
         if self.isVisible():
             self._apply()
+        else:
+            self.panel.annuler_analyse()
 
     def _apply(self):
         pbip, self._pending = self._pending, None

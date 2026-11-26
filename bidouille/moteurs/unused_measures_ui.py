@@ -30,12 +30,14 @@ Dépendances  : py -m pip install qtpy pyside6
 from __future__ import annotations  # annotations paresseuses : Python 3.8+
 
 import csv
+import json
 import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 
-from qtpy.QtCore import QSettings, Qt
+from qtpy.QtCore import QProcess, QSettings, Qt, QTimer
 from qtpy.QtGui import QBrush, QColor, QFont, QIcon, QPainter, QPen, QPixmap
 from qtpy.QtWidgets import (
     QApplication,
@@ -48,6 +50,7 @@ from qtpy.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QStackedWidget,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -65,6 +68,10 @@ try:
     from core import theme as _theme
 except ImportError:
     _theme = None
+
+from sablier import PanneauAttente
+from attente_globale import AttenteGlobale, gestion_attente
+
 APP_NAME  = "ChopChopRapport"
 APP_EMOJI = "🪓"
 
@@ -279,8 +286,29 @@ class ChopChopPanel(QWidget):
         self._unused_col_groups: list[QTreeWidgetItem] = []
         self._dead_table_groups: list[QTreeWidgetItem] = []
 
-        layout = QVBoxLayout(self)
+        self._pbip = None
+        self._processus = None
+        self._lignes = None
+        self._lot = QTimer(self)
+        self._lot.setInterval(1)
+        self._lot.timeout.connect(self._ajouter_lot)
+
+        cadre = QVBoxLayout(self)
+        cadre.setContentsMargins(0, 0, 0, 0)
+        self.pages = QStackedWidget()
+        cadre.addWidget(self.pages, 3)
+        self.vue = QWidget()
+        self.pages.addWidget(self.vue)
+        layout = QVBoxLayout(self.vue)
         layout.setContentsMargins(0, 0, 0, 0)
+
+        self.attente = PanneauAttente()
+        self.etape = self.attente.etape
+        self.pages.addWidget(self.attente)
+        self._delai = QTimer(self)
+        self._delai.setSingleShot(True)
+        self._delai.timeout.connect(self._montrer_attente)
+        QApplication.instance().aboutToQuit.connect(self.annuler_analyse)
 
         self.info = QLabel("")
         layout.addWidget(self.info)
@@ -336,7 +364,7 @@ class ChopChopPanel(QWidget):
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setMaximumHeight(110)
-        layout.addWidget(self.log, stretch=1)
+        cadre.addWidget(self.log, stretch=1)
 
         self._update_delete_label()
 
@@ -348,25 +376,23 @@ class ChopChopPanel(QWidget):
         self._unused_col_groups = []
         self._dead_table_groups = []
         self.tree.clear()
+        self.cmb_table.clear()
+        self.cmb_table.addItem("Toutes")
         self.info.setText(message)
         self._update_delete_label()
 
     def set_pbip(self, pbip_path) -> None:
         """Pointe le panneau vers un projet et (ré)analyse. Gère un projet
         invalide en douceur (message, pas d'exception)."""
-        um.set_project(Path(pbip_path))
-        if um.MODEL_DIR is not None and um.MODEL_DIR.exists():
-            self.log.appendPlainText(f"Projet : {pbip_path}")
-            self.refresh()
-        else:
-            self._invalider_analyse(chemins.modele_absent(pbip_path)
-                                    or "Aucun projet valide, dossiers .Report/.SemanticModel introuvables.")
+        self._pbip = Path(pbip_path)
+        self.log.appendPlainText(f"Projet : {pbip_path}")
+        self.refresh()
 
     # ---- construction de l'arbre ---------------------------------------------
 
     def _add_measure_item(self, parent: QTreeWidgetItem, name: str,
                           bg: QBrush | None, fg: QBrush | None,
-                          checkable: bool) -> QTreeWidgetItem:
+                          checkable: bool):
         info = self.result["measures"][name]
         label = name + ("   [générée]" if info["generated"] else "")
 
@@ -396,12 +422,13 @@ class ChopChopPanel(QWidget):
             child.setFlags(Qt.ItemIsEnabled)  # informatif : pas de case
             child.setForeground(COL_NAME, GRAY_FG)
             item.addChild(child)
+            yield
 
         parent.addChild(item)
-        return item
+        yield
 
     def _add_group(self, title: str, names: list[str], bg: QBrush | None,
-                   fg: QBrush | None, checkable: bool, expanded: bool) -> QTreeWidgetItem:
+                   fg: QBrush | None, checkable: bool, expanded: bool):
         group = QTreeWidgetItem([f"{title} ({len(names)})", "", ""])
         flags = Qt.ItemIsEnabled
         if checkable:
@@ -417,11 +444,10 @@ class ChopChopPanel(QWidget):
 
         self.tree.addTopLevelItem(group)
         for n in names:
-            self._add_measure_item(group, n, bg, fg, checkable)
+            yield from self._add_measure_item(group, n, bg, fg, checkable)
         group.setExpanded(expanded)
         if checkable:
             self._unused_groups.append(group)
-        return group
 
     # suffixe + tooltip par catégorie de colonne (cf. unused_measures)
     _CAT_LABEL = {"calc": "   [calculée]", "import": "   [importée]",
@@ -440,7 +466,7 @@ class ChopChopPanel(QWidget):
 
     def _add_column_group(self, title: str, keys: list[str], bg: QBrush | None,
                           fg: QBrush | None, expanded: bool,
-                          checkable: bool) -> None:
+                          checkable: bool):
         """Groupe de COLONNES. Cochable (calc/import) sauf les colonnes
         'structural' qui restent informatives (voir _CAT_TIP)."""
         columns = self.result["columns"]
@@ -481,12 +507,14 @@ class ChopChopPanel(QWidget):
                 child.setFlags(Qt.ItemIsEnabled)
                 child.setForeground(COL_NAME, GRAY_FG)
                 item.addChild(child)
+                yield
             group.addChild(item)
+            yield
         group.setExpanded(expanded)
         if any_checkable:
             self._unused_col_groups.append(group)
 
-    def _add_dead_table_group(self, tables: list[str]) -> None:
+    def _add_dead_table_group(self, tables: list[str]):
         """Groupe « Tables entièrement inutilisées » (cochable). Chaque item =
         une table morte, supprimée en entier (fichier .tmdl + réf model.tmdl)."""
         info = self.result.get("dead_table_info", {})
@@ -511,32 +539,119 @@ class ChopChopPanel(QWidget):
             item.setBackground(COL_REFS, RED_BG)
             item.setForeground(COL_REFS, RED_FG)
             group.addChild(item)
+            yield
         group.setExpanded(True)
         self._dead_table_groups.append(group)
 
     def refresh(self):
-        try:
-            self.result = um.analyze()
-        except SystemExit as e:
-            self._invalider_analyse(str(e))
-            self.log.appendPlainText(str(e))
-            QMessageBox.critical(self, "Erreur", str(e))
+        self.annuler_analyse()
+        pbip = self._pbip or (um.PBIP_DIR / (um.PROJECT + ".pbip"))
+        um.set_project(pbip)
+        if um.MODEL_DIR is None or not um.MODEL_DIR.exists():
+            self._invalider_analyse(chemins.modele_absent(pbip) or "Aucun modèle local.")
             return
+        self.vue.setEnabled(False)
+        self._etape_attente("Analyse des mesures…")
+        self._delai.start(250)
+        # Le processus possède ses propres chemins de projet. Un nouveau
+        # rapport peut remplacer celui-ci même au milieu d'une longue lecture.
+        proc = QProcess(self)
+        self._processus = proc
+        proc.finished.connect(self._analyse_terminee)
+        proc.errorOccurred.connect(self._erreur_processus)
+        proc.start(sys.executable, ["-X", "utf8", str(Path(um.__file__).resolve()),
+                                    "--analyse-json", str(pbip)])
 
+    def _etape_attente(self, texte):
+        self.etape.setText(texte)
+        gestion = gestion_attente()
+        if gestion is not None:
+            gestion.commencer(self, texte, self.vue)
+
+    def _montrer_attente(self):
+        gestion = gestion_attente()
+        if gestion is None or not gestion.pouls.isActive():
+            self.pages.setCurrentWidget(self.attente)
+
+    def annuler_analyse(self):
+        proc, self._processus = self._processus, None
+        if proc is not None:
+            proc.kill()
+        self._lot.stop()
+        self._lignes = None
+        self.tree.blockSignals(False)
+        self._fin_attente()
+
+    def _fin_attente(self):
+        gestion = gestion_attente()
+        if gestion is not None:
+            gestion.terminer(self)
+        self._delai.stop()
+        self.pages.setCurrentWidget(self.vue)
+        self.vue.setEnabled(True)
+
+    def _erreur_analyse(self, message):
+        self.annuler_analyse()
+        self._invalider_analyse(message)
+        self.log.appendPlainText(message)
+
+    def _erreur_processus(self, erreur):
+        # Un échec au démarrage ne déclenche pas finished.
+        if erreur == QProcess.FailedToStart:
+            proc = self.sender()
+            if proc is self._processus:
+                self._processus = None
+                self._erreur_analyse("Impossible de lancer l’analyse : " + proc.errorString())
+            proc.deleteLater()
+
+    def _analyse_terminee(self, code, statut):
+        proc = self.sender()
+        proc.deleteLater()
+        if proc is not self._processus:
+            return
+        self._processus = None
+        if code or statut != QProcess.NormalExit:
+            message = bytes(proc.readAllStandardError()).decode("utf-8", errors="replace").strip()
+            self._erreur_analyse(message or "L’analyse a été interrompue.")
+            return
+        try:
+            self.result = json.loads(bytes(proc.readAllStandardOutput()))
+        except ValueError as exc:
+            self._erreur_analyse(f"Résultat d’analyse illisible : {exc}")
+            return
+        self._etape_attente("Préparation de la liste des mesures…")
+        self._lignes = self._peupler_arbre()
+        self._lot.start()
+
+    def _ajouter_lot(self):
+        # Une très grande arborescence Qt se construit sur le fil graphique.
+        # Lui rendre la main entre deux lots laisse le sablier et les onglets vivre.
+        limite = time.monotonic() + 0.008
+        try:
+            while time.monotonic() < limite:
+                next(self._lignes)
+        except StopIteration:
+            self._lot.stop()
+            self._lignes = None
+            self._fin_attente()
+        except Exception as exc:
+            self._erreur_analyse(f"Affichage de l’analyse impossible : {exc}")
+
+    def _peupler_arbre(self):
         measures    = self.result["measures"]
         unused      = self.result["unused"]
         referencers = self.result["referencers"]
 
         no_ref  = [n for n in unused if not referencers.get(n)]
         chained = [n for n in unused if referencers.get(n)]
-        used    = sorted(n for n in measures if n not in set(unused))
+        used    = sorted(measures.keys() - set(unused))
         generated = sum(1 for n in unused if measures[n]["generated"])
 
         columns      = self.result["columns"]
         col_no_ref   = self.result["unused_columns"]
         col_chained  = self.result["column_chained"]
         col_used     = sorted(
-            (k for k in columns if k not in set(col_no_ref) and k not in set(col_chained)),
+            columns.keys() - set(col_no_ref) - set(col_chained),
             key=str.lower,
         )
         dead_tables  = self.result.get("dead_tables", [])
@@ -565,13 +680,13 @@ class ChopChopPanel(QWidget):
         self._unused_col_groups = []
         self._dead_table_groups = []
         if dead_tables:
-            self._add_dead_table_group(dead_tables)
-        self._add_group("📏 Mesures inutilisées · aucune référence", no_ref, RED_BG, RED_FG, True, True)
-        self._add_group("📏 Mesures inutilisées · used by unused", chained, YELLOW_BG, YELLOW_FG, True, True)
-        self._add_group("📏 Mesures utilisées", used, None, None, False, False)
-        self._add_column_group("🔢 Colonnes inutilisées · aucune référence", col_no_ref, RED_BG, RED_FG, True, True)
-        self._add_column_group("🔢 Colonnes · used by unused", col_chained, YELLOW_BG, YELLOW_FG, True, True)
-        self._add_column_group("🔢 Colonnes utilisées", col_used, None, None, False, False)
+            yield from self._add_dead_table_group(dead_tables)
+        yield from self._add_group("📏 Mesures inutilisées · aucune référence", no_ref, RED_BG, RED_FG, True, True)
+        yield from self._add_group("📏 Mesures inutilisées · used by unused", chained, YELLOW_BG, YELLOW_FG, True, True)
+        yield from self._add_group("📏 Mesures utilisées", used, None, None, False, False)
+        yield from self._add_column_group("🔢 Colonnes inutilisées · aucune référence", col_no_ref, RED_BG, RED_FG, True, True)
+        yield from self._add_column_group("🔢 Colonnes · used by unused", col_chained, YELLOW_BG, YELLOW_FG, True, True)
+        yield from self._add_column_group("🔢 Colonnes utilisées", col_used, None, None, False, False)
         self.tree.blockSignals(False)
 
         # filtre par table : liste des tables présentes (mesures + colonnes)
@@ -582,7 +697,7 @@ class ChopChopPanel(QWidget):
         self.cmb_table.addItem("Toutes")
         self.cmb_table.addItems(tables)
         self.cmb_table.blockSignals(False)
-        self._apply_table_filter()
+        # À la création, toutes les lignes sont visibles et les cases sont vides.
         self._update_delete_label()
 
         # Tables qui paraissent mortes mais qu'on ÉPARGNE (surtout : une autre
@@ -1013,7 +1128,7 @@ class ChopChopWindow(QMainWindow):
     """Fenêtre autonome : barre projet (dernier .pbip mémorisé) + le panneau.
     Dans BIdouille, c'est l'onglet « ChopChop 🪓 » qui embarque le panneau."""
 
-    def __init__(self):
+    def __init__(self, *, charger_projet=True):
         super().__init__()
         self.resize(1100, 720)
         self.settings = QSettings("ChopChop", APP_NAME)
@@ -1034,6 +1149,10 @@ class ChopChopWindow(QMainWindow):
         self.panel = ChopChopPanel()
         layout.addWidget(self.panel, stretch=1)
 
+        if charger_projet:
+            self._charger_initial()
+
+    def _charger_initial(self):
         # projet initial : dernier utilisé, sinon défaut du module
         last = self.settings.value("last_pbip", "")
         pbip = last if (last and Path(last).exists()) \
@@ -1080,8 +1199,10 @@ def main():
             pass
         app.setWindowIcon(emoji_icon(APP_EMOJI))
 
-    win = ChopChopWindow()
+    win = ChopChopWindow(charger_projet=False)
     win.show()
+    AttenteGlobale(win)
+    QTimer.singleShot(0, win._charger_initial)
     sys.exit(app.exec())
 
 

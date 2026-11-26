@@ -28,7 +28,7 @@ import chemins  # noqa: E402
 # de celui de l'outil (cf. moteurs/chemins.py) — plus jamais l'outil lui-même
 _DOSSIER_PARENT = chemins.PROJETS
 
-from qtpy.QtCore import Qt  # noqa: E402
+from qtpy.QtCore import Qt, QTimer  # noqa: E402
 from qtpy.QtWidgets import (  # noqa: E402
     QApplication,
     QFileDialog,
@@ -43,10 +43,11 @@ from qtpy.QtWidgets import (  # noqa: E402
     QWidget,
 )
 
+from attente_globale import AttenteGlobale  # noqa: E402
 from core.journal import Journal  # noqa: E402
 from core.project import (Project, load_recents, push_recent,  # noqa: E402
                           reglages)
-from core.theme import TEXT_DIM, YELLOW, Separateur, apply_app_theme  # noqa: E402
+from core.theme import TEXT_DIM, YELLOW, Separateur, apply_app_theme, curseur_attente  # noqa: E402
 from core import edition  # noqa: E402  (production / dev)
 
 import backup_restore as br  # noqa: E402  (rangement des sauvegardes)
@@ -77,7 +78,7 @@ def _chemin_court(chemin) -> str:
 
 
 class BidouilleWindow(QMainWindow):
-    def __init__(self):
+    def __init__(self, *, charger_projet=True):
         super().__init__()
         self.settings = reglages()      # magasin unique (cf. core/project.py)
         self.project = None
@@ -261,7 +262,8 @@ class BidouilleWindow(QMainWindow):
         self._tabs = [self.tab_config, self.tab_report, self.tab_radio, self.tab_chopchop]
         if edition.dev():
             self._tabs.insert(3, self.tab_wireframe)
-        self._load_initial_project()
+        if charger_projet:
+            self._load_initial_project()
         self._colonne_selon_la_vue()
 
     # ---- journal (colonne de droite) ------------------------------------------
@@ -406,10 +408,11 @@ class BidouilleWindow(QMainWindow):
             elif clic is not b_jeter:
                 return
 
-        for t in self._tabs:
-            fn = getattr(t, "reload", None)
-            if fn:
-                fn()
+        with curseur_attente("Rechargement du rapport…"):
+            for t in self._tabs:
+                fn = getattr(t, "reload", None)
+                if fn:
+                    fn()
         self._update_config_label()
         self.journal.info(
             "↻ Tout rechargé : modèle, config, Excel des indicateurs, groupes "
@@ -432,6 +435,7 @@ class BidouilleWindow(QMainWindow):
         self.tab_chopchop.set_project(self.project)   # reanalyse differee
         self.tab_radio.reload()                       # idem
 
+    @curseur_attente("Ouverture du rapport…")
     def _set_project(self, pbip):
         project = Project(pbip)
         try:
@@ -577,8 +581,10 @@ class BidouilleWindow(QMainWindow):
 def main():
     app = QApplication(sys.argv)
     apply_app_theme(app, APP_EMOJI, "ChopChop.BIdouille")
-    win = BidouilleWindow()
+    win = BidouilleWindow(charger_projet=False)
     win.show()
+    AttenteGlobale(win)
+    QTimer.singleShot(0, win._load_initial_project)
     # exec_ (PyQt5) / exec (PySide6/Qt6)
     sys.exit(app.exec_() if hasattr(app, "exec_") else app.exec())
 

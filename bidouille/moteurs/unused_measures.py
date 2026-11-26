@@ -1168,4 +1168,14 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) == 3 and sys.argv[1] == "--analyse-json":
+        # Lecture isolée pour l'interface. Le mode CLI habituel écrit son CSV.
+        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stderr.reconfigure(encoding="utf-8")
+        set_project(Path(sys.argv[2]))
+        try:
+            json.dump(analyze(), sys.stdout, default=os.fspath, ensure_ascii=False)
+        except (OSError, ValueError) as exc:
+            sys.exit(str(exc))
+    else:
+        main()

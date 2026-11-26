@@ -11,7 +11,6 @@ from pathlib import Path
 
 from qtpy.QtCore import Qt, QTimer, Signal
 from qtpy.QtWidgets import (
-    QApplication,
     QCheckBox,
     QComboBox,
     QFileDialog,
@@ -32,7 +31,7 @@ from core import model_reader, report_reader
 from core.journal import Journal
 from core.runner import ToolRunner
 from tabs.dialog_guide import bouton_schema
-from core.theme import (TEXT, TEXT_DIM, TEXT_MUTED, YELLOW,
+from core.theme import (curseur_attente, TEXT, TEXT_DIM, TEXT_MUTED, YELLOW,
                         checkable_list_stylesheet)
 
 import propagate_cf
@@ -321,14 +320,11 @@ class ReportTab(QWidget):
         # toujours dans le fichier partagé : enregistrer la grille d'une
         # version la donne à toutes. L'analyse lit le modèle et le rapport :
         # au premier passage, ça peut prendre un moment — on le montre.
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        try:
+        with curseur_attente("Analyse des sources du rapport…"):
             dlg = SourcesDialog(
                 propagate_cf.groupes_path(self.project.report_dir),
                 self._kpis, self, source=self._sources_path(),
                 analyse=self._analyse())
-        finally:
-            QApplication.restoreOverrideCursor()
         dlg.exec_() if hasattr(dlg, "exec_") else dlg.exec()
         if dlg.enregistre:
             self.journal.info("Grille des sources enregistrée dans "
@@ -688,7 +684,7 @@ class ReportTab(QWidget):
             return
         func, kwargs, writes, title = self._queue.pop(0)
         self.journal.lancement(title, apercu=not writes)
-        r = ToolRunner(func, **kwargs)
+        r = ToolRunner(func, titre_attente=title, **kwargs)
         r.line.connect(self._log)
         r.fail.connect(self._on_fail)
         r.finished.connect(self._on_step_finished)
