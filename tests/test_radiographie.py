@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Onglet « Radiographie 🩻 » : les KPI, les variations et les visuels d'un
-rapport qu'on n'a pas fait.
+rapport.
 
     py tests\\test_radiographie.py
 

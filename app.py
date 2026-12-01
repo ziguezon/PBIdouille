@@ -208,7 +208,7 @@ class BidouilleWindow(QMainWindow):
         self.tabs.addTab(self.tab_config, "Mesures")
         self.tab_report = ReportTab(self.journal)
         self.tabs.addTab(self.tab_report, "Rapport")
-        # ce que contient un rapport qu'on n'a pas fait : KPI, variations,
+        # ce que contient un rapport : KPI, variations,
         # visuels, et d'où vient chaque table (vue Par source, qui était
         # l'onglet Sources de données). Lecture seule, donc aussi en production
         self.tab_radio = RadiographieTab(self.journal)

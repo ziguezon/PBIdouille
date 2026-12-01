@@ -1,5 +1,6 @@
-"""Les captures de l'article 6 (Radiographie) : la vue d'ensemble et les trois
-vues de l'onglet.
+"""Les captures de l'article 6 (Radiographie) : la vue d'ensemble et les vues
+Par page, Par base et Par colonne. Celles du lignage sont dans
+capture_lignage.py, sur un rapport plus riche que la démonstration.
 
     py docs\\ressources\\sources\\capture_radiographie.py
 
@@ -70,26 +71,6 @@ r = t.res
 t.vues.setCurrentWidget(t.arbre_pages)
 capturer("radiographie_ensemble.png")
 
-# 0b. Le lignage : une source choisie, sa chaîne allumée jusqu'aux visuels
-t.vues.setCurrentWidget(t.vue_lignage)
-w.resize(1900, 820)              # le graphe a besoin de largeur
-attendre()
-t._split.setSizes([1400, 480])
-vl = t.vue_lignage
-vl.ajuster(largeur_seule=True)
-source = next(n for n, x in vl.graphe["noeuds"].items()
-              if x["genre"] == "source" and x["detail"] == "ODBC")
-vl.choisir(source)
-capturer("radiographie_lignage.png")
-# … et la chaîne seule d'un visuel, de ses sources à lui
-visuel = next(n for n, x in vl.graphe["noeuds"].items() if x["libelle"].startswith("Courbes"))
-vl.choisir(visuel)
-vl.cb_chaine.setChecked(True)
-vl.ajuster()                     # la chaîne entière, de la source au visuel
-capturer("radiographie_lignage_chaine.png")
-vl.choisir(None)
-w.resize(1400, 820)
-attendre()
 t._split.setSizes([t.width() * 3 // 5, t.width() * 2 // 5])
 
 # 1. Par page : un visuel filtré, déplié (champs, mène à, filtré par)

@@ -21,7 +21,8 @@ est celui d'un article, et les articles se lisent dans cet ordre.
 | 3.5 | [JSON brut](articles/03-5-json-brut.md) | Modifier directement `measures_config.json` |
 | 4 | [Rapport](articles/04-rapport.md) | Propager le formatage d'un ICP vers les autres, colorer les matrices |
 | 5 | [Sources de données](articles/05-sources-de-donnees.md) | La vue Par source de la Radiographie : d'où vient chaque table, ce qui en dépend, ce qui manque sur ce poste |
-| 6 | [Radiographie 🩻](articles/06-radiographie.md) | Comprendre un rapport qu'on n'a pas fait : le lignage de la source au visuel, ICP, visuels, filtres, colonnes |
+| 6 | [Radiographie 🩻](articles/06-radiographie.md) | Comprendre un rapport : ICP, visuels, filtres, colonnes |
+| 6.1 | [Lignage](articles/06-1-lignage.md) | Tout le rapport en un graphe, de la source et son connecteur jusqu'à la page |
 | 7 | [Wireframe](articles/07-wireframe.md) | Organiser les visuels d'une page (édition de développement) |
 | 8 | [ChopChop](articles/08-chopchop.md) | Repérer ce que plus rien n'utilise |
 
@@ -39,8 +40,8 @@ chaque notion sert.
 
 Tout se passe dans quatre onglets, qui travaillent sur le même rapport. **Mesures** crée
 les variations de chaque ICP et les tables paramètre de champ. **Rapport** recopie le
-formatage d'un ICP vers les autres. **Radiographie** fait la carte d'un rapport qu'on n'a
-pas fait, et dit d'où vient chaque table. **ChopChop** repère ce que plus rien n'utilise.
+formatage d'un ICP vers les autres. **Radiographie** fait la carte d'un rapport, pour le
+comprendre, et dit d'où vient chaque table. **ChopChop** repère ce que plus rien n'utilise.
 
 ### Avant de commencer
 
@@ -121,16 +122,28 @@ de visuels en dépendent, et signale un fichier local introuvable sur ce poste.
 
 → [5 Sources de données](articles/05-sources-de-donnees.md)
 
-### Radiographie : comprendre un rapport qu'on n'a pas fait
+### Radiographie : comprendre un rapport
 
 ![L'onglet Radiographie, vue Par page](ressources/images/radiographie_pages.png)
 
-Pour un rapport fait par quelqu'un d'autre, cet onglet montre quels ICP sont affichés et
-où, à quelles mesures de base et à quelles colonnes mène chaque mesure, et ce qui filtre
-chaque visuel : filtres, segments, interactions. Il ne s'appuie sur rien de PBIdouille ;
+Cet onglet montre quels ICP sont affichés et où, à quelles mesures de base et à quelles
+colonnes mène chaque mesure, et ce qui filtre chaque visuel : filtres, segments,
+interactions. Il ne s'appuie sur rien de PBIdouille ;
 il lui faut un modèle local (TMDL) et un rapport au format PBIR.
 
 → [6 Radiographie](articles/06-radiographie.md)
+
+### Lignage : de la source à la page
+
+![Le lignage d'un rapport, rien de choisi](ressources/images/lignage_ensemble.png)
+
+Le lignage dessine tout le rapport en un graphe : les sources et leurs connecteurs (SQL
+Server, SharePoint, CSV, API web...), les requêtes Power Query en chaîne, les tables
+calculées, les mesures, les filtres, les visuels et les pages. Un clic sur une boîte allume
+d'où elle vient et ce qui en dépend : d'où vient le chiffre d'un visuel, ce que touche une
+source.
+
+→ [6.1 Lignage](articles/06-1-lignage.md)
 
 ### ChopChop : le ménage
 

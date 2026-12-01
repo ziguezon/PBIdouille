@@ -4,8 +4,9 @@ l'Arbre des mesures, les Paramètres de champ et l'onglet Rapport.
     py docs\\ressources\\sources\\capture_articles.py [section ...]
 
 Sections : reglages, variations, arbre, parametres, rapport ; aucune = toutes.
-Les articles 5 et 6 ont leurs scripts (capture_sources.py,
-capture_radiographie.py), la vue d'ensemble aussi (capture_vue.py).
+Les articles 5, 6 et 6.1 ont leurs scripts (capture_sources.py,
+capture_radiographie.py, capture_lignage.py), la vue d'ensemble aussi
+(capture_vue.py).
 
 Chaque section travaille sur sa propre COPIE du projet de démonstration, sous
 C:\\Users\\Public\\PBIdouille_demo (un chemin neutre, si jamais il paraît),

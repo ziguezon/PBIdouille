@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Onglet « Radiographie 🩻 » : comprendre vite un rapport qu'on n'a pas fait.
+"""Onglet « Radiographie 🩻 » : comprendre vite un rapport.
 
 À gauche, les vues du même rapport, d'abord le LIGNAGE (tabs/vue_lignage.py) :
 tout le rapport en un graphe, de la source de données au visuel, en passant

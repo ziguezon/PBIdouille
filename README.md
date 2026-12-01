@@ -155,7 +155,7 @@ Les onglets :
 |---|---|
 | **Mesures** | Éditeur des variations, arbre des mesures, tables paramètre de champ, et la génération (en tête du journal) |
 | **Rapport** | Propage le formatage d'un ICP gabarit vers les autres (grille des sources) ; colore les matrices |
-| **Radiographie 🩻** | La carte d'un rapport qu'on n'a pas fait : ICP et variations, ce que chaque visuel affiche et ce qui le filtre, où sert chaque colonne, et d'où vient chaque table (vue Par source) |
+| **Radiographie 🩻** | La carte d'un rapport, pour le comprendre : le lignage de la source à la page, ICP et variations, ce que chaque visuel affiche et ce qui le filtre, où sert chaque colonne, et d'où vient chaque table (vue Par source) |
 | **ChopChop 🪓** | Mesures, colonnes et tables que plus rien n'utilise ; export ; restauration des sauvegardes |
 | **Wireframe** | Plan des pages et des visuels (édition dev seulement) |
 
@@ -1951,11 +1951,12 @@ seule ; **Exporter…** écrit le CSV.
 
 ## 9b. Radiographie (radiographie.py)
 
-L'onglet **« Radiographie 🩻 »** fait la carte d'un rapport qu'on n'a pas
-fait, et ne s'appuie sur rien de PBIdouille (ni config, ni TD_Indicateurs,
+L'onglet **« Radiographie 🩻 »** fait la carte d'un rapport, pour le
+comprendre, et ne s'appuie sur rien de PBIdouille (ni config, ni TD_Indicateurs,
 ni annotation) : tout se déduit du DAX des mesures, de leurs noms et des
 `visual.json`. Lecture seule. Documentation :
-[6 Radiographie](docs/articles/06-radiographie.md).
+[6 Radiographie](docs/articles/06-radiographie.md) et
+[6.1 Lignage](docs/articles/06-1-lignage.md).
 
 - **Champs d'un visuel** : lus par leur liaison (`field` de chaque
   projection), pas par leur `queryRef`. Power BI garde le `queryRef` d'un
@@ -2145,7 +2146,10 @@ leur titre. Le guide lui-même se reconstruit avec `docs\ressources\sources\buil
 (captures : `docs\ressources\sources\capture.py`). Les images des articles se refont avec
 les `capture_*.py` du même dossier : `capture_articles.py` (Réglages, Variations, jetons,
 arbre, paramètres de champ, Rapport), `capture_sources.py`, `capture_radiographie.py` et
-`capture_vue.py`, chacun sur une copie du projet de démonstration.
+`capture_vue.py`, chacun sur une copie du projet de démonstration. Le lignage a les siennes,
+`capture_lignage.py`, sur **Le Fournil**, un rapport fictif que `rapport_vitrine.py` écrit
+dans un dossier temporaire : le projet de démonstration n'a qu'une source ODBC et un
+Excel, trop peu pour montrer des connecteurs variés et des requêtes en chaîne.
 
 ### Disposition : l'outil d'un côté, les projets de l'autre
 
@@ -2825,7 +2829,7 @@ filtre et son Relire (tests).
 
 ### Onglet « Radiographie 🩻 »
 
-La carte d'un rapport qu'on n'a pas fait (section 9b), en trois vues, avec à
+La carte d'un rapport (section 9b), en plusieurs vues, avec à
 droite la fiche de l'élément choisi et des liens de l'une à l'autre. Lecture
 seule, donc aussi en production.
 

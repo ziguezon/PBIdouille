@@ -205,4 +205,4 @@ colonnes que dans le gabarit (dates, paramètres de champ) : ce rapport doit les
 
 ---
 
-← [6 Radiographie](06-radiographie.md) · [Sommaire](../README.md) · [8 ChopChop](08-chopchop.md) →
+← [6.1 Lignage](06-1-lignage.md) · [Sommaire](../README.md) · [8 ChopChop](08-chopchop.md) →

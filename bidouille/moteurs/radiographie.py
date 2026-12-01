@@ -2,7 +2,7 @@
 """Radiographie d'un rapport : ses KPI, leurs variations, et ce que chaque
 visuel affiche. Lecture seule.
 
-Le but est de comprendre vite un rapport qu'on n'a pas fait. Rien ici ne
+Le but est de comprendre vite un rapport. Rien ici ne
 suppose que PBIdouille l'a généré : ni config, ni TD_Indicateurs, ni
 annotation. Tout se déduit du DAX, des noms et des visual.json.
 

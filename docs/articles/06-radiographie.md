@@ -1,10 +1,10 @@
 # 6 · Radiographie 🩻
 
-[Documentation](../README.md) › **Radiographie** · voir aussi [Sources de données](05-sources-de-donnees.md), [ChopChop](08-chopchop.md)
+[Documentation](../README.md) › **Radiographie** · voir aussi [Lignage](06-1-lignage.md), [Sources de données](05-sources-de-donnees.md), [ChopChop](08-chopchop.md)
 
-L'onglet **Radiographie** fait la carte d'un rapport qu'on n'a pas fait : quelles mesures il
-affiche et où, ce que chaque mesure calcule vraiment, et ce qui filtre chaque visuel. Il
-sert à savoir où regarder avant de modifier un rapport, ou quand un chiffre semble faux.
+L'onglet **Radiographie** sert à comprendre un rapport : quelles mesures il affiche et où,
+ce que chaque mesure calcule vraiment, et ce qui filtre chaque visuel. Il sert à savoir où
+regarder avant de modifier un rapport, ou quand un chiffre semble faux.
 
 Il fonctionne sur un rapport fait sans PBIdouille : il ne lit que le DAX des mesures, leurs
 noms et les fichiers des visuels. Il lui faut donc un modèle local, au format TMDL, et un
@@ -14,146 +14,37 @@ ne modifie rien dans le projet.
 La ligne du haut résume le rapport : le nombre de mesures, de bases, de visuels et de pages,
 de paramètres de champ, de briques et de colonnes utilisées.
 
-## Les quatre vues
+## Les vues
 
 Les vues vont du plus large au plus fin :
 
 | Vue | Ce qu'elle montre | Question |
 |---|---|---|
-| **Lignage** | Tout le rapport en un graphe, de la source de données au visuel | Qu'est-ce qui sert à quoi, d'un bout à l'autre ? |
+| [**Lignage**](06-1-lignage.md) | Tout le rapport en un graphe, de la source de données à la page | Qu'est-ce qui sert à quoi, d'un bout à l'autre ? |
 | **Par source** | Chaque table, sa source, et combien d'éléments du rapport en dépendent | D'où viennent les données, et que perdrait-on sans cette source ? |
 | **Par page** | Chaque page, ses visuels, leurs champs et ce qui les filtre | Que montre ce visuel, et d'où vient le chiffre ? |
 | **Par colonne** | Chaque colonne utilisée, combien d'éléments en dépendent, et où elle sert | Qu'est-ce qui touche à cette colonne ? |
 | **Par base** | Les mesures de base et leurs variations, de la plus affichée à la moins affichée | Quelles mesures ce rapport calcule-t-il ? |
 
-La vue **Par source** a son propre article : [Sources de données](05-sources-de-donnees.md).
+Le **Lignage** et la vue **Par source** ont leur propre article :
+[Lignage](06-1-lignage.md) et [Sources de données](05-sources-de-donnees.md).
 
 À droite, la **fiche** décrit ce qui est choisi. Ses liens mènent d'une mesure à un visuel,
 d'un visuel à un segment, d'une colonne à une page. Une longue liste n'y montre que ses
 deux premières lignes, et un lien **▸ afficher les N autres** ; un long DAX, ses
 premières lignes. **▴ replier** la referme. Choisir un autre élément replie tout.
 
-## Le lignage : de la source au visuel
-
-![Le lignage, une source choisie](../ressources/images/radiographie_lignage.png)
-
-La vue **Lignage** dessine tout le rapport en un graphe, de gauche à droite ou de haut en
-bas (menu **Affichage**) :
-
-| Bande | Contenu |
-|---|---|
-| **Sources** | Les fichiers, bases et serveurs que lit le modèle |
-| **Power Query** | Les tables qui lisent une source, et les requêtes partagées, y compris celles qui ne font qu'en reprendre une autre et les requêtes-fonctions |
-| **Tables calculées** | Les tables écrites en DAX qui en lisent d'autres |
-| **Mesures** | Une boîte par base : la mesure de base et ses variations ; une mesure seule a sa boîte |
-| **Paramètres de champ** | Les tables qui proposent des mesures à un segment |
-| **Filtres et segments** | Les filtres du volet qui ont une valeur, et les segments |
-| **Visuels** | Les visuels, rangés par page |
-| **Pages** | Les pages du rapport : chaque visuel mène à la sienne |
-
-Un trait relie ce qui est lu à ce qui le lit : une table aux mesures dont le DAX la cite,
-une base aux visuels qui l'affichent, un filtre aux visuels qu'il filtre. Le liseré de
-couleur d'une boîte dit sa bande. Un trait qui saute une colonne passe entre ses boîtes,
-jamais à travers. Les traits qui vont vers une même boîte lointaine se rejoignent dès la
-sortie de leur colonne, puis font le trajet ensemble, en un seul trait. Plus un trait
-porte de liens, plus il est clair : un tronc de cinq liens se voit de loin. Son
-infobulle les nomme.
-
-Une requête Power Query qui en lit une autre se place une colonne plus loin, avec un trait
-entre les deux. Une requête qui appelle une requête-fonction, comme `fnCharger("x")`, la
-lit aussi. La chaîne va ainsi de la source à la requête finale, même à travers une requête
-qui n'a pas de connecteur à elle.
-
-Les pages sont au bout de la chaîne : chaque visuel mène à sa page, et une page est ce que
-ses visuels montrent. Un clic sur une page allume tout ce qu'elle montre, de la source au
-visuel ; avec seulement **Sources** et **Pages**, on voit quelle source sert à quelle page.
-
-### Masquer des colonnes, garder des pages
-
-Le menu **Colonnes** masque des bandes entières. Leurs boîtes disparaissent, et les traits
-passent à travers elles : avec **Sources**, **Mesures** et **Visuels** seuls, chaque source
-mène droit aux bases qui la lisent, puis aux visuels. Le bouton dit combien de colonnes
-restent, et **Toutes les colonnes** les remet.
-
-Le menu **Pages** ne garde que ce qui mène aux pages cochées : leurs visuels, leurs filtres
-et segments, et tout ce qui les alimente, jusqu'aux sources. Le menu reste ouvert pour en cocher plusieurs ;
-**Toutes les pages** revient au rapport entier.
-
-Un clic sur une boîte allume sa **chaîne** et éteint le reste :
-
-| Couleur | Ce que c'est |
-|---|---|
-| **Vert** | L'amont : ce dont la boîte vient (ses sources, ses tables, les mesures qu'elle reprend) |
-| **Orange** | L'aval : ce qui en dépend (les mesures, les filtres, les visuels) |
-
-Une source montre ainsi son chemin jusqu'aux visuels ; un visuel, d'où viennent ses
-chiffres et ce qui le filtre. Les pastilles **Sens** ne gardent que l'amont ou que l'aval.
-Un clic dans le vide efface le choix.
-
-Sous le graphe, une ligne donne les dépendances de la boîte choisie : combien elle en a
-de **directes**, c'est-à-dire reliées à elle par un seul trait, et combien **en tout**,
-dans chaque sens. La fiche, à droite, les reprend en tableau avec le nombre de
-**niveaux**, c'est-à-dire de pas jusqu'à la plus lointaine. Elle détaille ensuite la
-chaîne bande par bande, puis décrit la boîte choisie. Une base repliée compte pour
-une boîte.
-
-### Suivre une seule mesure
-
-Une **base** tient en une boîte, marquée **+** : la mesure de base et toutes ses
-variations. Une base n'est pas forcément un ICP : c'est la mesure que d'autres
-reprennent en ajoutant quelque chose à son nom. Un **double-clic** la déplie en
-une boîte par mesure, avec les liens entre elles : `Body Fat % YTD` reprend `Body Fat %`,
-et `Body Fat % YTD 7d avg` reprend `Body Fat % YTD`. Un clic sur l'une d'elles allume
-alors la chaîne de cette mesure seule : ses sœurs qui n'en dépendent pas restent éteintes,
-et l'export ne garde qu'elle. Un double-clic sur une mesure dépliée, marquée **−**,
-replie sa base.
-
-La fiche d'une mesure, dans n'importe quelle vue, a un lien **Voir dans le lignage** : il
-ouvre le lignage, déplie sa base et la choisit. La fiche d'une base, dans le
-lignage, a un lien pour la déplier.
-
-Un clic sur le **titre d'une bande** (▾ Mesures) la replie en une seule boîte, par
-laquelle passent ses liens ; un clic sur cette boîte, ou sur le titre, la déplie. Sur un
-gros rapport, une bande de plus de 40 éléments s'ouvre repliée.
-
-![La chaîne seule d'un visuel](../ressources/images/radiographie_lignage_chaine.png)
-
-| Geste | Effet |
-|---|---|
-| **Sens** : Amont et aval, Amont, Aval | Choisit la partie de la chaîne qui s'allume, qui se dessine seule et qui s'exporte |
-| **Chaîne seule** | Redessine le graphe avec la chaîne de la boîte choisie, rien d'autre |
-| **Exporter…** | Écrit la chaîne en CSV : une ligne par élément, une par mesure pour une base |
-| **Affichage** : Gauche → droite, Haut → bas | La disposition du graphe |
-| **Clic sur le titre d'une bande** | La replie ou la déplie |
-| **Colonnes** | Masque des bandes ; leurs traits passent à travers |
-| **Pages** | Ne garde que ce qui mène aux pages cochées |
-| **Affichage** : Montrer aussi ce qui ne mène à aucun visuel | Ajoute, en pointillés, ce que rien de visible n'utilise : une table chargée pour rien, une mesure jamais affichée |
-| **Ajuster** | Montre tout le graphe dans la vue |
-| **Ctrl + molette**, **glisser** | Zoome, déplace |
-| **Filtre** de la Radiographie | Éteint les boîtes qui ne contiennent pas le texte |
-
-Par défaut, le graphe ne montre que ce qui mène à un visuel ou à un segment : ce que le
-rapport utilise vraiment. Dans le menu **Affichage**, la case **Montrer aussi ce qui ne mène à aucun visuel** dit combien d'éléments restent cachés.
-
-### Exporter une chaîne
-
-**Exporter…** écrit un CSV (séparateur `;`) de la chaîne de la boîte choisie,
-dans le sens choisi. Une source exporte tout ce qui en dépend ; une mesure, ce dont elle
-vient et les visuels qui l'affichent.
-
-| Colonne | Contenu |
-|---|---|
-| **Sens** | `amont`, `choisi` ou `aval` |
-| **Distance** | Le nombre de liens entre l'élément et la boîte choisie |
-| **Bande** | Sources, Power Query, Mesures… |
-| **Élément**, **Détail**, **Page** | Son nom, son détail, la page d'un visuel |
-| **Base** | Pour une mesure, sa base : une base s'exporte mesure par mesure |
-| **Mène à un visuel** | `non` pour ce que rien de visible n'utilise |
-
-### Fermer la fiche
-
 **Masquer la fiche**, en haut, laisse toute la largeur aux vues ; **Afficher la fiche**
 la rouvre, comme **Vue d'ensemble**. Le choix est retenu d'une session à l'autre.
+
+## Le lignage
+
+![Le lignage d'un rapport, de la source à la page](../ressources/images/lignage_ensemble.png)
+
+La première vue dessine tout le rapport en un graphe : les sources et leurs connecteurs,
+les requêtes Power Query, les tables calculées, les mesures, les filtres, les visuels et
+les pages. Un clic sur une boîte allume d'où elle vient et ce qui en dépend. Tout est dans
+son article : [6.1 Lignage](06-1-lignage.md).
 
 ## La vue d'ensemble
 
@@ -359,4 +250,4 @@ lesquelles le rapport filtre.
 
 ---
 
-← [5 Sources de données](05-sources-de-donnees.md) · [Sommaire](../README.md) · [7 Wireframe](07-wireframe.md) →
+← [5 Sources de données](05-sources-de-donnees.md) · [Sommaire](../README.md) · [6.1 Lignage](06-1-lignage.md) →
