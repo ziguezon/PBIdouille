@@ -193,7 +193,7 @@ def _afficher(etat_initial):
     app.setQuitOnLastWindowClosed(False)
     panneau = PanneauAttente()
     panneau.setObjectName("attenteGlobale")
-    panneau.setWindowTitle("PBIdouille — traitement en cours")
+    panneau.setWindowTitle("PBIdouille · traitement en cours")
     panneau.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint
                            | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput)
     panneau.setAttribute(Qt.WA_ShowWithoutActivating)

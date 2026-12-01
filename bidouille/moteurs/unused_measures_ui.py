@@ -601,7 +601,7 @@ class ChopChopPanel(QWidget):
             proc = self.sender()
             if proc is self._processus:
                 self._processus = None
-                self._erreur_analyse("Impossible de lancer l’analyse : " + proc.errorString())
+                self._erreur_analyse("Impossible de lancer l'analyse : " + proc.errorString())
             proc.deleteLater()
 
     def _analyse_terminee(self, code, statut):
@@ -612,12 +612,12 @@ class ChopChopPanel(QWidget):
         self._processus = None
         if code or statut != QProcess.NormalExit:
             message = bytes(proc.readAllStandardError()).decode("utf-8", errors="replace").strip()
-            self._erreur_analyse(message or "L’analyse a été interrompue.")
+            self._erreur_analyse(message or "L'analyse a été interrompue.")
             return
         try:
             self.result = json.loads(bytes(proc.readAllStandardOutput()))
         except ValueError as exc:
-            self._erreur_analyse(f"Résultat d’analyse illisible : {exc}")
+            self._erreur_analyse(f"Résultat d'analyse illisible : {exc}")
             return
         self._etape_attente("Préparation de la liste des mesures…")
         self._lignes = self._peupler_arbre()
@@ -635,7 +635,7 @@ class ChopChopPanel(QWidget):
             self._lignes = None
             self._fin_attente()
         except Exception as exc:
-            self._erreur_analyse(f"Affichage de l’analyse impossible : {exc}")
+            self._erreur_analyse(f"Affichage de l'analyse impossible : {exc}")
 
     def _peupler_arbre(self):
         measures    = self.result["measures"]
