@@ -2802,7 +2802,11 @@ filtre et son Relire (tests).
 - Une **table calculée** a pour Source les tables du modèle que son DAX cite
   (`lineage.tables_citees` : `'Nom'`, ou un nom nu qui n'est ni une fonction
   ni une variable, après avoir effacé chaînes, commentaires et `[colonnes]`) ;
-  une requête M sans connecteur, les requêtes qu'elle cite (`#"Nom"`). La
+  une requête M sans connecteur, les requêtes qu'elle cite (`#"Nom"`). Une
+  étape du `let` qui porte le nom d'une requête la masque (`ETAPE_M_RE`) :
+  Desktop nomme volontiers l'étape qui navigue vers une table comme cette
+  table (`Ventes = Source{[Item="Ventes"]}[Data]`), et la prendre pour une
+  lecture de la requête Ventes faisait une boucle dans le lignage. La
   colonne **Reprise par** donne, pour chaque table, les tables qui la lisent,
   directement ou par une autre (`lineage.reprises`) : une table qu'aucun
   visuel n'affiche mais qu'une table calculée reprend ne se supprime pas.

@@ -187,10 +187,14 @@ check("un chemin réseau n'est pas testé", lg.chemin_local("\\\\srv\\partage\\x
 chaine_m = copie / "chaine_m" / "M.SemanticModel" / "definition"
 (chaine_m / "tables").mkdir(parents=True)
 (chaine_m / "expressions.tmdl").write_text(
-    'expression Brut =\n\t\tlet\n\t\t    Source = Sql.Database("srv", "db")\n\t\tin\n'
-    '\t\t    Source\n\tlineageTag: a\n\n'
+    # des étapes nommées comme les tables Ventes et Stock, comme Desktop
+    # nomme l'étape qui navigue vers une table : ce ne sont pas des lectures
+    'expression Brut =\n\t\tlet\n\t\t    Source = Sql.Database("srv", "db"),\n'
+    '\t\t    Ventes = Source{[Schema="dbo",Item="Ventes"]}[Data]\n\t\tin\n'
+    '\t\t    Ventes\n\tlineageTag: a\n\n'
     'expression Propre =\n\t\tlet\n\t\t    Source = Brut,\n'
-    '\t\t    F = Table.SelectRows(Source, each true)\n\t\tin\n\t\t    F\n\tlineageTag: b\n\n'
+    '\t\t    #"Stock" = Table.SelectRows(Source, each true)\n\t\tin\n\t\t    #"Stock"\n'
+    '\tlineageTag: b\n\n'
     'expression fnCharger =\n\t\t(x) => let\n\t\t    Source = Csv.Document(File.Contents('
     '"c:\\\\d\\\\" & x))\n\t\tin\n\t\t    Source\n\tlineageTag: c\n', encoding="utf-8")
 for nom_t, m_t in (("Ventes", "Propre"), ("Stock", 'fnCharger("stock.csv")')):
@@ -209,6 +213,16 @@ check("Ventes lit Propre, qui lit Brut : Sql.Database est au bout",
 check("appeler une requête-fonction, c'est la lire", par_nom["Stock"]["lit"] == ["fnCharger"])
 check("une fonction de M (Table.SelectRows) n'est pas une requête",
       "Table" not in par_nom["Propre"]["lit"] and "SelectRows" not in par_nom["Propre"]["lit"])
+check("une étape nommée comme une table ne la lit pas : pas de boucle Ventes -> Brut -> Ventes",
+      par_nom["Brut"]["lit"] == [] and par_nom["Brut"]["genre"] == lg.SOURCE)
+check("une étape #\"…\" non plus", par_nom["Propre"]["lit"] == ["Brut"])
+check("une requête qu'une étape lit reste une lecture",
+      lg.tables_citees('let Source = Ventes in Source', ["Ventes"], "m") == ["Ventes"])
+check("une égalité dans une expression n'est pas une étape",
+      lg.tables_citees('let F = if Ventes = null then 1 else 2 in F', ["Ventes"], "m")
+      == ["Ventes"])
+check("ni le => d'une fonction",
+      lg.tables_citees('let f = (x) => x, S = Ventes in S', ["Ventes"], "m") == ["Ventes"])
 shutil.rmtree(chaine_m.parents[1])
 
 live = copie / "live"
