@@ -89,6 +89,10 @@ variation, de qui copier, et la règle qui décide.
 - `qtpy` et un binding Qt : PyQt5 ou PySide6 ;
 - `openpyxl` pour lire l'Excel des indicateurs (`TD_Indicateurs.xlsx`).
 
+Sous Linux avec Python 3.11, PySide6 6.12.0 peut arrêter l’application pendant
+le dessin du sablier ou l’affichage des mesures. Si cette version est installée,
+exécuter `python -m pip install "PySide6==6.12.1"` dans l’environnement de PBIdouille.
+
 **Lancer**, depuis le dossier de l'app :
 
 ```
