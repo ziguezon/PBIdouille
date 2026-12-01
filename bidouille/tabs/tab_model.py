@@ -164,7 +164,7 @@ class ModelTab(QWidget):
 
         self._failed = False
         self.journal.lancement("Génération des mesures", apercu=dry)
-        r = ToolRunner(generate_measures.generate,
+        r = ToolRunner(generate_measures.generate, titre_attente="Génération des mesures…",
                        model_dir=str(self.project.model_dir),
                        config=config,
                        dry_run=dry,
