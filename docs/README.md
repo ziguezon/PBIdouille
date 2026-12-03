@@ -5,12 +5,14 @@ ses fichiers : les mesures dérivées de chaque ICP, les tables paramètre de ch
 formatage recopié d'un ICP vers les autres, et le ménage de ce que plus rien n'utilise.
 
 Cette page en fait le tour en images, puis renvoie au détail. Chaque numéro de la capture
-est celui d'un article, et les articles se lisent dans cet ordre.
+est celui d'un article, et les articles se lisent dans cet ordre. Le 0, absent de la capture,
+dit où ranger les fichiers.
 
 ![PBIdouille, chaque élément numéroté](ressources/images/vue_d_ensemble.png)
 
 | N° | Article | Ce qu'on y fait |
 |---|---|---|
+| 0 | [Le dossier du rapport](articles/00-dossier-du-rapport.md) | Où ranger le `.pbip`, `measures_config.json` et `TD_Indicateurs.xlsx`, et où l'outil les cherche |
 | 1 | [La barre du haut](articles/01-barre-du-haut.md) | Changer de rapport, restaurer une sauvegarde, tout recharger |
 | 2 | [⚙ Réglages](articles/02-reglages.md) | Génération, Excel des indicateurs, branches, cibles, formats delta |
 | 3 | **Mesures** | Les variations et ce qu'elles génèrent |
@@ -180,4 +182,4 @@ générée.
 - [La référence technique](../README.md)
 - `ressources/` : les images, les diapos exportées et les scripts qui les fabriquent
 
-→ Commencer la lecture : [1 La barre du haut](articles/01-barre-du-haut.md)
+→ Commencer la lecture : [0 Le dossier du rapport](articles/00-dossier-du-rapport.md)

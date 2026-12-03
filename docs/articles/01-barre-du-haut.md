@@ -44,7 +44,8 @@ trouve à côté du `.pbip`, et le bouton n'affiche que son nom. Cliquer dessus 
 choisir un autre, par exemple si le config ne vit pas avec le rapport. Ce choix
 est mémorisé pour ce rapport, et le bouton affiche alors une partie du chemin.
 
-Si le fichier est introuvable, le bouton s'affiche en jaune.
+Si le fichier est introuvable, le bouton s'affiche en jaune. Tous les fichiers et leur
+place : [Le dossier du rapport](00-dossier-du-rapport.md).
 
 ### Un rapport sans config
 
@@ -116,7 +117,8 @@ Une génération qui ne change rien n'écrit rien et ne crée pas de sauvegarde.
 Après une restauration, les onglets relisent les fichiers, comme avec **↻ Tout recharger**.
 
 Chaque outil garde ses **10** sauvegardes les plus récentes, dans le dossier
-`_backupsPBIdouille` à côté du `.pbip`.
+`_backupsPBIdouille` à côté du `.pbip`. Si le modèle est rangé dans un autre dossier, les
+sauvegardes de ses générations sont à côté de lui, et la liste les marque `[modèle partagé]`.
 
 ![Diapo du guide : Les filets de sécurité](../ressources/guide/filets.png)
 
@@ -142,4 +144,4 @@ mémorisé séparément pour l'éditeur de variations et pour le reste de l'app.
 
 ---
 
-[Sommaire](../README.md) · [2 ⚙ Réglages](02-reglages.md) →
+← [0 Le dossier du rapport](00-dossier-du-rapport.md) · [Sommaire](../README.md) · [2 ⚙ Réglages](02-reglages.md) →
