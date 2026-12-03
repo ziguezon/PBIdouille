@@ -101,7 +101,8 @@ py app.py
 
 L'app rouvre le dernier rapport utilisé. Le `measures_config.json` est
 cherché à côté du `.pbip` ; le bouton 📄, à côté du nom du rapport, en choisit
-un autre.
+un autre. Où ranger chaque fichier :
+[le dossier du rapport](docs/articles/00-dossier-du-rapport.md).
 
 **Premier rapport, sans config** : copier
 [`exemples\measures_config.json`](exemples/measures_config.json) à côté du
@@ -575,6 +576,7 @@ variations qu'on réutilise d'un rapport à l'autre — et on y **pioche**.
 |---|---|
 | **Importer →** | copie la variation de la bibliothèque **dans** le config du rapport |
 | **← Publier** | l'inverse : une variation écrite ici part dans la bibliothèque |
+| **Supprimer** (ou Suppr) | retire la sélection de la bibliothèque, pas des rapports. Le fichier est relu juste avant, et l'ancienne version part dans `.bak` |
 
 Une fois importée, la variation **appartient au rapport** — rien à cocher ni à
 retenir projet par projet, et la génération ne lit jamais la bibliothèque.
@@ -2745,7 +2747,8 @@ CF Δ 30d vit dans le dossier de Δ 30d), **dataCategory en dropdown**
   changer de variation. Un nom que la génération ne produirait pas se déplie
   sur la raison (le ⚠ du générateur qui le nomme) ;
 - boutons Ajouter / Dupliquer / Renommer / Supprimer + **↑ Monter / ↓ Descendre**
-  (réordonne les variations — l'ordre pilote celui des calculs dans le
+  (Supprimer et les flèches agissent sur toute la sélection : Maj, Ctrl, Ctrl+A ;
+  réordonne les variations : l'ordre pilote celui des calculs dans le
   paramètre de champ et la génération) ;
 - fenêtre **⚙ Réglages** — chaque groupe s'ouvre sur une phrase qui
   dit à quoi il sert, et chaque réglage a son **ⓘ** (survol = infobulle,

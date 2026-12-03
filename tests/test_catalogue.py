@@ -264,6 +264,116 @@ check("… et pas celui d'un set (quelconque)",
        for i in range(dlg.lst_rapport.count())]
       == list(onglet._config["variations"]))
 
+# ===================================================================== 7
+print("7. supprimer de la bibliotheque, plusieurs d'un coup")
+questions = []
+
+
+def reponse(r):
+    def f(*a, **k):
+        questions.append(a[2])
+        return r
+    return staticmethod(f)
+
+
+avant = ordre_fichier()
+choisir("YTD", avant[0])
+dc.QMessageBox.question = reponse(dc.QMessageBox.Cancel)
+dlg._supprimer()
+check("annuler ne touche a rien", ordre_fichier() == avant)
+check("le bouton dit combien", dlg.b_supprimer.text() == "Supprimer (2)")
+# quelqu'un publie entre-temps
+frais = gm.read_biblio(BIBLIO)
+frais["variations"]["de passage"] = dict(maison)
+gm.write_biblio(BIBLIO, frais["variations"], frais["branches"])
+texte = BIBLIO.read_text(encoding="utf-8")
+questions.clear()
+dc.QMessageBox.question = reponse(dc.QMessageBox.Yes)
+dlg._supprimer()
+apres = gm.read_biblio(BIBLIO)
+check("une seule question, qui les nomme",
+      len(questions) == 1 and "YTD" in questions[0] and avant[0] in questions[0])
+check("les deux sont parties, et la branche YTD avec",
+      not {"YTD", avant[0]} & set(apres["variations"]) and "YTD" not in apres["branches"])
+check("ce qui a ete publie entre-temps reste", "de passage" in apres["variations"])
+check("l'ancienne version est dans .bak",
+      Path(str(BIBLIO) + ".bak").read_text(encoding="utf-8") == texte)
+check("le rapport garde sa variation YTD", "YTD" in onglet._config["variations"])
+check("la liste est a jour", set(ordre_liste()) == set(apres["variations"]))
+dlg.lst_biblio.clearSelection()
+questions.clear()
+dlg._supprimer()
+check("rien de choisi : rien, meme pas une question", not questions)
+
+# ===================================================================== 8
+print("8. supprimer plusieurs variations du rapport")
+dc.QMessageBox.question = reponse(dc.QMessageBox.Yes)   # la meme classe que tab_config
+onglet._config["variations"] = {v: {"namePattern": "{base} " + v, "dax": "{baseRef}"}
+                                for v in "abcdef"}
+onglet._populate_list(select="b")
+
+
+def prendre(*ids):
+    onglet.lst.clearSelection()
+    for i in range(onglet.lst.count()):
+        if onglet.lst.item(i).text() in ids:
+            onglet.lst.item(i).setSelected(True)
+
+
+def noms():
+    return [onglet.lst.item(i).text() for i in range(onglet.lst.count())]
+
+
+from PySide6.QtTest import QTest                               # noqa: E402
+onglet.inner.setCurrentIndex(tc.IDX_VARIATIONS)
+onglet.resize(1200, 700)
+onglet.show()
+app.processEvents()
+
+
+def clic(nom, mod):
+    it = onglet.lst.item(noms().index(nom))
+    QTest.mouseClick(onglet.lst.viewport(), _Qt.LeftButton, mod,
+                     onglet.lst.visualItemRect(it).center())
+
+
+clic("b", _Qt.NoModifier)
+clic("d", _Qt.ShiftModifier)
+check("Maj + clic prend la plage", onglet._choisies() == ["b", "c", "d"])
+check("le bouton dit combien", onglet.btn_supprimer.text() == "Supprimer (3)")
+check("Renommer et Dupliquer sont grises",
+      not onglet.btn_renommer.isEnabled() and not onglet.btn_dupliquer.isEnabled())
+onglet._move(-1)
+check("la selection monte d'un bloc, et reste choisie",
+      noms() == list("bcdaef") and onglet._choisies() == ["b", "c", "d"])
+questions.clear()
+onglet.lst.setFocus()
+QTest.keyClick(onglet.lst, _Qt.Key_Delete)
+check("Suppr : une seule question, trois de moins",
+      len(questions) == 1 and noms() == list("aef")
+      and list(onglet._config["variations"]) == list("aef"))
+check("la suivante est affichee, la seule choisie",
+      onglet._current == "a" and onglet._choisies() == ["a"]
+      and onglet.ed_name.text() == "{base} a")
+onglet.ed_name.setText("{base} retouche")
+prendre("e")
+onglet._delete()
+check("une retouche en cours sur une autre n'est pas perdue",
+      onglet._config["variations"]["a"]["namePattern"] == "{base} retouche")
+dc.QMessageBox.question = reponse(dc.QMessageBox.Cancel)
+onglet.lst.selectAll()
+onglet._delete()
+check("annuler garde tout", noms() == ["a", "f"])
+dc.QMessageBox.question = reponse(dc.QMessageBox.Yes)
+questions.clear()
+QTest.keyClick(onglet.lst, _Qt.Key_A, _Qt.ControlModifier)
+onglet._delete()
+check("Ctrl + A puis Supprimer : plus rien, formulaire vide",
+      noms() == [] and onglet.ed_name.text() == "" and not onglet._config["variations"])
+check("… et la question previent que la generation refusera",
+      "refusera" in questions[0])
+check("le bouton s'eteint", not onglet.btn_supprimer.isEnabled())
+
 dlg.deleteLater()
 onglet.deleteLater()
 app.processEvents()

@@ -6,7 +6,8 @@ exactement ce qui sera généré. La bibliothèque, elle, vit hors projet et gar
 toutes les variations qu'on réutilise d'un rapport à l'autre.
 
   · Importer  : copie la variation de la bibliothèque VERS le rapport ;
-  · Publier   : l'inverse, pour partager une variation qu'on vient d'écrire.
+  · Publier   : l'inverse, pour partager une variation qu'on vient d'écrire ;
+  · Supprimer : retire des variations de la bibliothèque, pas des rapports.
 
 Rien à cocher ni à retenir projet par projet : une fois importée, la variation
 appartient au rapport.
@@ -18,12 +19,14 @@ changent et l'écrivent aussitôt (comme « Publier »).
 
 from __future__ import annotations
 
-import json
+import shutil
 import unicodedata
 from pathlib import Path
 
 from qtpy.QtCore import Qt
+from qtpy.QtGui import QKeySequence
 from qtpy.QtWidgets import (
+    QAction,
     QDialog,
     QFileDialog,
     QHBoxLayout,
@@ -49,6 +52,39 @@ def cle_alpha(nom: str) -> str:
     avec les « e »). Un Δ n'a pas d'équivalent latin : il reste après."""
     return "".join(c for c in unicodedata.normalize("NFD", str(nom))
                    if unicodedata.category(c) != "Mn").casefold()
+
+
+def enumerer(ids, maxi: int = 12) -> str:
+    """Les noms, un par ligne ; au-delà de `maxi`, combien il en reste."""
+    lignes = ["  · " + v for v in ids[:maxi]]
+    if len(ids) > maxi:
+        lignes.append(f"  … et {len(ids) - maxi} de plus")
+    return "\n".join(lignes)
+
+
+def decaler(ordre, choisis, sens: int) -> list:
+    """`ordre`, avec les éléments `choisis` montés (-1) ou descendus (+1) d'un
+    cran. Un bloc se déplace d'un seul tenant et s'arrête au bord."""
+    ordre, choisis = list(ordre), set(choisis)
+    indices = (range(1, len(ordre)) if sens < 0
+               else range(len(ordre) - 2, -1, -1))
+    for i in indices:
+        j = i + sens
+        if ordre[i] in choisis and ordre[j] not in choisis:
+            ordre[i], ordre[j] = ordre[j], ordre[i]
+    return ordre
+
+
+def touche_suppr(liste, action) -> QAction:
+    """La touche Suppr et le clic droit d'une liste lancent `action`. Seulement
+    quand la liste a le focus : ailleurs, Suppr efface du texte."""
+    a = QAction("Supprimer la sélection", liste)
+    a.setShortcut(QKeySequence(Qt.Key_Delete))
+    a.setShortcutContext(Qt.WidgetShortcut)
+    a.triggered.connect(lambda *_: action())
+    liste.addAction(a)
+    liste.setContextMenuPolicy(Qt.ActionsContextMenu)
+    return a
 
 
 class CatalogueDialog(QDialog):
@@ -113,6 +149,14 @@ class CatalogueDialog(QDialog):
         ordre.addWidget(self.b_descendre)
         ordre.addWidget(self.b_trier)
         ordre.addStretch()
+        self.b_supprimer = QPushButton("Supprimer")
+        self.b_supprimer.setToolTip(
+            "Retire les variations sélectionnées de la BIBLIOTHÈQUE (touche Suppr).\n"
+            "Les rapports qui les ont importées les gardent.")
+        self.b_supprimer.clicked.connect(self._supprimer)
+        ordre.addWidget(self.b_supprimer)
+        touche_suppr(self.lst_biblio, self._supprimer)
+        self.lst_biblio.itemSelectionChanged.connect(self._maj_supprimer)
         gauche.addLayout(ordre)
         self.lbl_biblio = QLabel("")
         self.lbl_biblio.setStyleSheet(f"color:{TEXT_DIM};")
@@ -195,6 +239,12 @@ class CatalogueDialog(QDialog):
         self.b_importer.setEnabled(n > 0)
         for b in (self.b_monter, self.b_descendre, self.b_trier):
             b.setEnabled(n > 1 and bool(self.chemin()))
+        self._maj_supprimer()
+
+    def _maj_supprimer(self):
+        n = len(self.lst_biblio.selectedItems())
+        self.b_supprimer.setEnabled(n > 0)
+        self.b_supprimer.setText(f"Supprimer ({n})" if n > 1 else "Supprimer")
 
     @staticmethod
     def _choisis(liste) -> list:
@@ -211,15 +261,8 @@ class CatalogueDialog(QDialog):
         sélection éparse avance chaque morceau d'un cran."""
         ordre = list(self.biblio["variations"])
         choisis = set(self._choisis(self.lst_biblio))
-        if not choisis:
-            return
-        indices = (range(1, len(ordre)) if sens < 0
-                   else range(len(ordre) - 2, -1, -1))
-        for i in indices:
-            j = i + sens
-            if ordre[i] in choisis and ordre[j] not in choisis:
-                ordre[i], ordre[j] = ordre[j], ordre[i]
-        self._ordonner(ordre, choisis)
+        if choisis:
+            self._ordonner(decaler(ordre, choisis, sens), choisis)
 
     def _trier(self):
         ordre = sorted(self.biblio["variations"], key=cle_alpha)
@@ -293,6 +336,37 @@ class CatalogueDialog(QDialog):
                 f"{len(faits)} variation(s) ajoutée(s) au rapport :\n"
                 + ", ".join(faits)
                 + "\n\nPenser à enregistrer le config.")
+        self.reload()
+
+    def _supprimer(self):
+        """Retire la sélection de la bibliothèque. Le fichier est RELU juste
+        avant : sur un lecteur partagé, quelqu'un a pu y publier entre-temps."""
+        ids = self._choisis(self.lst_biblio)
+        if not ids:
+            return
+        combien = (f"« {ids[0]} »" if len(ids) == 1
+                   else f"{len(ids)} variations")
+        if QMessageBox.question(
+            self, "Supprimer de la bibliothèque",
+            f"Supprimer {combien} de la bibliothèque ?"
+            + ("\n\n" + enumerer(ids) if len(ids) > 1 else "")
+            + "\n\nLe fichier est écrit tout de suite, pour tout le monde s'il est "
+              "partagé. L'ancienne version est gardée dans un fichier .bak.\n"
+              "Les rapports qui ont importé ces variations les gardent.",
+            QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel,
+        ) != QMessageBox.Yes:
+            return
+        frais = gm.read_biblio(self.chemin())
+        presents = [v for v in ids if v in frais["variations"]]
+        if presents:
+            for vid in presents:
+                frais["variations"].pop(vid)
+                frais["branches"].pop(vid, None)
+            try:
+                shutil.copy2(self.chemin(), self.chemin() + ".bak")
+                gm.write_biblio(self.chemin(), frais["variations"], frais["branches"])
+            except OSError as e:
+                QMessageBox.warning(self, "Bibliothèque", f"Rien n'est supprimé : {e}")
         self.reload()
 
     def _publier(self):

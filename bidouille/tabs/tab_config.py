@@ -58,6 +58,7 @@ from qtpy.QtWidgets import (
 import demarrage
 from core import model_reader
 from core.journal import Journal
+from tabs.dialog_catalogue import CatalogueDialog, decaler, enumerer, touche_suppr
 from core.project import ecrire_reglage, lire_reglage
 from core.theme import (ACCENT, BLUE, RED, YELLOW, TEXT_DIM, TEXT_MUTED,
                         Separateur, bouton_en_attente,
@@ -489,7 +490,12 @@ class ConfigTab(QWidget):
         lv = QVBoxLayout(left)
         lv.setContentsMargins(0, 0, 0, 0)
         self.lst = QListWidget()
+        self.lst.setSelectionMode(QListWidget.ExtendedSelection)
+        self.lst.setToolTip("Maj + clic : toute une plage. Ctrl + clic : une de plus.\n"
+                            "Ctrl + A : toutes. Suppr : supprimer la sélection.")
         self.lst.currentTextChanged.connect(self._on_select)
+        self.lst.itemSelectionChanged.connect(self._maj_boutons_variations)
+        touche_suppr(self.lst, self._delete)
         lv.addWidget(self.lst, 1)
         self.lbl_catalogue = QLabel("")
         self.lbl_catalogue.setWordWrap(True)
@@ -533,17 +539,21 @@ class ConfigTab(QWidget):
             b = QPushButton(label)
             b.clicked.connect(slot)
             row1.addWidget(b)
+        self.btn_dupliquer = b
         lv.addLayout(row1)
         row2 = QHBoxLayout()
-        for label, slot in (("Renommer", self._rename), ("Supprimer", self._delete)):
-            b = QPushButton(label)
-            b.clicked.connect(slot)
-            row2.addWidget(b)
+        self.btn_renommer = QPushButton("Renommer")
+        self.btn_renommer.clicked.connect(self._rename)
+        self.btn_supprimer = QPushButton("Supprimer")
+        self.btn_supprimer.setToolTip("Supprime toutes les variations sélectionnées (touche Suppr).")
+        self.btn_supprimer.clicked.connect(self._delete)
+        row2.addWidget(self.btn_renommer)
+        row2.addWidget(self.btn_supprimer)
         lv.addLayout(row2)
         row3 = QHBoxLayout()
         for label, delta in (("↑ Monter", -1), ("↓ Descendre", 1)):
             b = QPushButton(label)
-            b.setToolTip("Réordonne les variations. L'ordre pilote l'ordre des\n"
+            b.setToolTip("Déplace la sélection. L'ordre pilote l'ordre des\n"
                          "calculs dans le paramètre de champ (et la génération).")
             b.clicked.connect(lambda _=False, d=delta: self._move(d))
             row3.addWidget(b)
@@ -2478,7 +2488,6 @@ class ConfigTab(QWidget):
     def _ouvrir_biblio(self):
         """Pioche des variations dans la bibliothèque globale, ou y publie les
         siennes. Ce qui est importé entre DANS le config du rapport."""
-        from tabs.dialog_catalogue import CatalogueDialog
         dlg = CatalogueDialog(self._config, self._chemin_biblio(), self)
         dlg.exec_() if hasattr(dlg, "exec_") else dlg.exec()
         self._memoriser_biblio(dlg.chemin())
@@ -2495,7 +2504,21 @@ class ConfigTab(QWidget):
     def _variations(self) -> dict:
         return self._config.setdefault("variations", {})
 
-    def _populate_list(self, select: str | None = None):
+    def _choisies(self) -> list:
+        """Les variations sélectionnées, dans l'ordre de la liste."""
+        return [i.text() for i in sorted(self.lst.selectedItems(), key=self.lst.row)]
+
+    def _maj_boutons_variations(self):
+        """Dupliquer et Renommer visent UNE variation ; Supprimer dit combien."""
+        n = len(self.lst.selectedItems())
+        self.btn_dupliquer.setEnabled(n <= 1)
+        self.btn_renommer.setEnabled(n <= 1)
+        self.btn_supprimer.setEnabled(n > 0)
+        self.btn_supprimer.setText(f"Supprimer ({n})" if n > 1 else "Supprimer")
+
+    def _populate_list(self, select: str | None = None, choisies=()):
+        """Refait la liste. `select` : la variation affichée ; `choisies` :
+        la sélection à remettre, s'il y en a plusieurs."""
         self._loading = True
         self._current = None
         self.lst.clear()
@@ -2507,6 +2530,12 @@ class ConfigTab(QWidget):
             names = [self.lst.item(i).text() for i in range(self.lst.count())]
             target = select if select in names else names[0]
             self.lst.setCurrentRow(names.index(target))
+            if len(choisies) > 1:
+                for i, nom in enumerate(names):
+                    self.lst.item(i).setSelected(nom in choisies)
+        else:
+            self._load_form()      # plus rien à montrer : vider le formulaire
+        self._maj_boutons_variations()
 
     def _on_select(self, vid: str):
         if self._loading:
@@ -2682,36 +2711,55 @@ class ConfigTab(QWidget):
             self._populate_list(select=vid)
 
     def _move(self, delta: int):
-        """Déplace la variation courante d'un cran (l'ordre du dict = l'ordre
-        de génération et de tri dans le paramètre de champ)."""
-        if not self._current:
+        """Déplace la sélection d'un cran (l'ordre du dict = l'ordre de
+        génération et de tri dans le paramètre de champ). Un bloc se déplace
+        d'un seul tenant et s'arrête au bord."""
+        choisies = self._choisies()
+        if not choisies:
             return
         self._commit_form()
         old = self._variations()
-        vids = list(old.keys())
-        i = vids.index(self._current)
-        j = i + delta
-        if j < 0 or j >= len(vids):
+        vids = decaler(list(old), choisies, delta)
+        if vids == list(old):
             return
-        vids[i], vids[j] = vids[j], vids[i]
         self._config["variations"] = {v: old[v] for v in vids}
         self._set_dirty(True)
-        self._populate_list(select=self._current)
+        self._populate_list(select=self._current, choisies=choisies)
 
     def _delete(self):
-        if not self._current:
+        """Supprime TOUTES les variations sélectionnées, avec une seule question."""
+        ids = self._choisies()
+        if not ids:
             return
+        self._commit_form()         # la variation affichée peut rester
+        tous = list(self._variations())
+        restent = [v for v in tous if v not in ids]
+        if len(ids) == 1:
+            question = f"Supprimer la variation « {ids[0]} » du config ?"
+        else:
+            question = f"Supprimer {len(ids)} variations du config ?\n\n" + enumerer(ids)
+        question += "\n\nRien n'est écrit avant « Sauvegarder »."
+        if restent:
+            question += ("\nLeurs mesures partent à la prochaine génération, si "
+                         "« Supprimer les orphelines » est coché.")
+        else:
+            question += ("\nIl n'en restera aucune : la génération refusera de se lancer, "
+                         "et les mesures déjà générées resteront dans le modèle.")
         if QMessageBox.question(
-            self, "Supprimer",
-            f"Supprimer la variation « {self._current} » du config ?\n"
-            "(À la prochaine génération, removeOrphans supprimera ses mesures.)",
+            self, "Supprimer", question,
             QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel,
         ) != QMessageBox.Yes:
             return
-        self._variations().pop(self._current, None)
+        for vid in ids:
+            self._variations().pop(vid, None)
+        # rester à la même place : la variation affichée si elle est encore là,
+        # sinon celle qui suivait la sélection, sinon la dernière
+        garde = self._current if self._current in restent else next(
+            (v for v in tous[tous.index(ids[-1]):] if v in restent),
+            restent[-1] if restent else None)
         self._current = None
         self._set_dirty(True)
-        self._populate_list()
+        self._populate_list(select=garde)
 
     # ---- lint + aperçu ----------------------------------------------------------
 

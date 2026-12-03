@@ -241,6 +241,26 @@ mesure générée est ignorée. Un nom
 de mesure est unique dans tout le modèle, à la casse près : `TOTAL DOUBLE` dans la table
 `Archives` bloque donc `Total double` dans `Ventes`.
 
+### Supprimer plusieurs variations d'un coup
+
+1. Dans la liste, cliquer la première, puis **Maj + clic** sur la dernière. **Ctrl + clic**
+   en ajoute une seule, **Ctrl + A** les prend toutes.
+2. Cliquer **Supprimer**, ou appuyer sur **Suppr**. Une seule question est posée pour toutes.
+3. **Sauvegarder**. Avant cela, rien n'est écrit.
+
+**↑ Monter** et **↓ Descendre** déplacent aussi toute la sélection. **Dupliquer** et
+**Renommer** ne visent qu'une variation : ils sont grisés quand il y en a plusieurs.
+
+Il faut garder au moins une variation pour générer. Sans aucune variation, la génération
+refuse de se lancer, et les mesures déjà générées restent dans le modèle.
+
+### Supprimer de la bibliothèque
+
+Dans **Bibliothèque…**, sélectionner à gauche de la même façon, puis **Supprimer** ou
+**Suppr**. Le fichier de la bibliothèque est écrit tout de suite, et l'ancienne version est
+gardée à côté, dans un fichier `.bak`. Les rapports qui ont importé ces variations les
+gardent.
+
 ---
 
 ← [2 ⚙ Réglages](02-reglages.md) · [Sommaire](../README.md) · [3.2 Les jetons](03-2-jetons.md) →
