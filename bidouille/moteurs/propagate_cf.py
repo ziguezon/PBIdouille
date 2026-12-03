@@ -1876,8 +1876,8 @@ def contexte_modele(report_dir, field_parameter=FIELD_PARAMETER,
     mesures existantes, les cibles. Une grille de N sources le lit UNE fois
     (cf. `contexte` dans propagate).
 
-    Paramètre de champ illisible : on ne l'exige que si les cibles n'ont pas
-    été données explicitement — l'ancien comportement de propagate."""
+    Paramètre de champ absent ou sans rangée : on ne l'exige que si les KPI
+    n'ont pas été donnés (`targets`)."""
     report_dir = Path(report_dir)
     try:
         semantic_dir, _ = chemins.modele_du_rapport(report_dir)
@@ -1890,7 +1890,8 @@ def contexte_modele(report_dir, field_parameter=FIELD_PARAMETER,
     except SystemExit:
         if not targets:
             raise
-        kpis_connus = list(targets)
+        kpis_connus = []
+    kpis_connus = kpis_connus or list(targets or ())
     fp_forward, fp_reverse = read_fp_maps(semantic_dir, field_parameter)
     return {"semantic_dir": semantic_dir, "kpis_connus": kpis_connus,
             "fp_forward": fp_forward, "fp_reverse": fp_reverse,
@@ -3229,7 +3230,8 @@ def propagate_regles(report_dir, regles=None, *, branches=BRANCHES,
                      toutes_branches=None, entity: str = ENTITY,
                      field_parameter: str = FIELD_PARAMETER, variations=None,
                      dry_run: bool = False, verbose: bool = False, log=print,
-                     regles_json=None, cible_folders=(), portee=None) -> int:
+                     regles_json=None, cible_folders=(), portee=None,
+                     kpis=None) -> int:
     """La propagation selon la GRILLE DES SOURCES (propagation.json).
 
     Une passe par source — la base, puis chaque KPI dont d'autres copient
@@ -3244,7 +3246,8 @@ def propagate_regles(report_dir, regles=None, *, branches=BRANCHES,
     measures_config.json voisin du rapport. `toutes_branches` : les branches
     du modèle, pour CLASSER les mesures ; `branches` ne dit que celles à
     synthétiser. `portee` : les pages et visuels à traiter, None = tout le
-    rapport (cf. « la portée »).
+    rapport (cf. « la portée »). `kpis` : ceux d'un modèle SANS paramètre de
+    champ ; le paramètre de champ, s'il existe, garde le dernier mot.
 
     Tout est validé AVANT la première écriture : des règles fautives ne
     produisent jamais un rapport à moitié propagé."""
@@ -3260,7 +3263,7 @@ def propagate_regles(report_dir, regles=None, *, branches=BRANCHES,
             "au moins le gabarit de base.")
     if variations is None:
         variations = variations_du_config(_config_voisin(report_dir))
-    ctx = contexte_modele(report_dir, field_parameter, cible_folders)
+    ctx = contexte_modele(report_dir, field_parameter, cible_folders, kpis)
     kpis = list(ctx["kpis_connus"])
     if regles.get("anciens_groupes"):
         # un ancien fichier garde ses verdicts : mêmes refus, mêmes mots

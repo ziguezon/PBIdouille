@@ -151,9 +151,9 @@ Sans `displayFolder`, le dossier vient de **⚙ Réglages → Génération** :
 | Mesure | Rangement par variation | Rangement par ICP |
 |---|---|---|
 | `Weight` | `_indicateurs` | `_indicateurs` |
-| `Weight MoM %` | `_indicateurs\_MoM %` | `_indicateurs\Weight` |
-| `Weight YTD` | `_indicateurs\__YTD` | `_indicateurs\Weight\YTD` |
-| `Weight YTD MoM %` | `_indicateurs\__YTD\_MoM %` | `_indicateurs\Weight\YTD` |
+| `Weight MoM %` | `_indicateurs\_MoM %` | `_indicateurs\_Weight` |
+| `Weight YTD` | `_indicateurs\__YTD` | `_indicateurs\_Weight\YTD` |
+| `Weight YTD MoM %` | `_indicateurs\__YTD\_MoM %` | `_indicateurs\_Weight\YTD` |
 
 Dans `displayFolder`, on peut utiliser `{folder}` (le dossier calculé),
 `{baseFolder}`, `{base}`, `{variation}`, `{kpi}` et `{branch}`. Les `<<attributs>>`

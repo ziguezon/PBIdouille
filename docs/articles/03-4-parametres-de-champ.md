@@ -134,6 +134,7 @@ dans chaque table.
 | **Libellés (colonne clé)** | `kpiLabelLookup.keyColumn` | La colonne qui contient le nom de la mesure |
 | **Libellés (colonne affichée)** | `kpiLabelLookup.labelColumn` | La colonne qui contient le libellé |
 | **Relier la colonne ICP de chaque table à cette table** | `relateKpiColumn` | Cochée par défaut : voir ci-dessous. Décochée, le config porte `false` |
+| **Créer et relier TD_Calculs et TD_Calculs_Branches** | `calcTables` | Cochée par défaut : voir [Les tables TD_Calculs](#les-tables-td_calculs-et-td_calculs_branches). Décochée, le config porte `false` |
 
 Si la table des libellés n'existe pas dans le modèle, l'ICP s'affiche sous le nom de sa
 mesure, et un avertissement le signale.
@@ -163,6 +164,31 @@ rangées du paramètre.
 Les doublons ne sont vérifiés que si l'Excel des indicateurs a une colonne de ce nom.
 Sinon, une clé répétée fait échouer le rechargement dans Desktop. Il suffit alors de
 supprimer la relation, ou de décocher la case et de relancer.
+
+### Les tables TD_Calculs et TD_Calculs_Branches
+
+La génération crée aussi deux petites tables et les relie à chaque table paramètre :
+
+```
+TD_Calculs[Calcul]            → P_Indicateurs_…[Calcul]
+TD_Calculs_Branches[Branche]  → P_Indicateurs_…[Branche]
+```
+
+Un seul segment sur `TD_Calculs` filtre ainsi toutes les tables paramètre à la fois, et
+ses choix suivent l'ordre du config : la base, les cibles, puis les variations.
+
+| Situation | Résultat |
+|---|---|
+| Une variation est ajoutée, renommée ou retirée | La table est mise à jour à la génération suivante |
+| Il n'y a qu'une valeur de branche | `TD_Calculs_Branches` n'est pas créée : il n'y a rien à choisir |
+| Une colonne a déjà une relation, même vers une autre table | La relation en place est gardée |
+| Toutes les colonnes sont déjà reliées à autre chose | La table n'est pas créée |
+| Une table faite à la main porte déjà ce nom | Elle n'est pas touchée, et un avertissement le signale |
+| La table ou sa colonne est renommée dans Desktop | Elle est reconnue et garde son nouveau nom |
+| La case est décochée | Rien n'est créé ni mis à jour. Les tables en place restent |
+
+Comptent comme valeurs de branche le hors branche (`Réel`) et chaque branche : avec YTD
+seul, il y en a deux.
 
 ## Lire l'aperçu
 

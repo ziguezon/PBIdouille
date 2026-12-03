@@ -1100,12 +1100,93 @@ def relation_presente(rel_texte, table, colonne, autre_table) -> bool:
 
 
 def bloc_relation(table, colonne, vers_table, vers_colonne) -> str:
-    """Une relation plusieurs-à-un, de la table paramètre vers la table des
-    ICP : TD filtre le paramètre, comme une relation créée dans Desktop."""
+    """Une relation plusieurs-à-un, de la table paramètre vers une table TD
+    (ICP, calculs, branches) : TD filtre le paramètre, comme une relation créée dans Desktop."""
     return ("relationship " + str(uuid.uuid4()) + "\n"
             + "\tfromColumn: " + quote_tmdl(table) + "." + quote_tmdl(colonne) + "\n"
             + "\ttoColumn: " + quote_tmdl(vers_table) + "." + quote_tmdl(vers_colonne)
             + "\n\n")
+
+
+# Les tables TD_Calculs et TD_Calculs_Branches : une rangée par calcul (ou par
+# branche), triée, que toutes les tables paramètre partagent. Un seul segment
+# les filtre toutes, et dans l'ordre du config plutôt qu'alphabétique.
+# L'annotation dit qu'une table est à nous, même renommée dans Desktop : une
+# table faite à la main sous ce nom n'est jamais touchée.
+ANNOTATION_TD = "PBIdouille_Table"
+TD_CALCULS, TD_BRANCHES = "TD_Calculs", "TD_Calculs_Branches"
+ANNOT_TD_RE = re.compile(r"^\tannotation " + ANNOTATION_TD + r" = (\S+)[ \t]*$", re.M)
+
+
+def valeurs_distinctes(valeurs) -> list:
+    """Sans doublon, dans l'ordre. Power BI compare sans la casse ni les
+    espaces de fin, et le côté « un » d'une relation doit être unique."""
+    vues, out = set(), []
+    for v in valeurs:
+        cle = str(v).rstrip().casefold()
+        if cle and cle not in vues:
+            vues.add(cle)
+            out.append(v)
+    return out
+
+
+def source_td(valeurs) -> str:
+    """Le DAX d'une table TD : {("Réel", 0), ("PY", 1)}, indenté en TMDL."""
+    ind = "\t\t\t\t"
+    return (ind + "{\n"
+            + ",\n".join(ind + '    ("' + dax_str(v) + '", ' + str(i) + ")"
+                         for i, v in enumerate(valeurs))
+            + "\n" + ind + "}\n")
+
+
+def td_table_file(table, colonne, valeurs) -> str:
+    """Fichier .tmdl complet d'une NOUVELLE table TD : sa colonne, et un ordre
+    masqué qui la trie."""
+    ordre = "Ordre" if colonne.casefold() != "ordre" else "Rang"
+    return (
+        "table " + quote_tmdl(table) + "\n"
+        + "\tlineageTag: " + str(uuid.uuid4()) + "\n\n"
+        + "\tcolumn " + quote_tmdl(colonne) + "\n"
+        + "\t\tdataType: string\n"
+        + "\t\tlineageTag: " + str(uuid.uuid4()) + "\n"
+        + "\t\tsummarizeBy: none\n"
+        + "\t\tsourceColumn: [Value1]\n"
+        + "\t\tsortByColumn: " + ordre + "\n\n"
+        + "\tcolumn " + ordre + "\n"
+        + "\t\tdataType: int64\n"
+        + "\t\tisHidden\n"
+        + "\t\tformatString: 0\n"
+        + "\t\tlineageTag: " + str(uuid.uuid4()) + "\n"
+        + "\t\tsummarizeBy: none\n"
+        + "\t\tsourceColumn: [Value2]\n\n"
+        + "\tpartition " + quote_tmdl(table) + " = calculated\n"
+        + "\t\tmode: import\n"
+        + "\t\tsource =\n" + source_td(valeurs) + "\n"
+        + "\tannotation " + ANNOTATION_TD + " = "
+        + ("calculs" if table == TD_CALCULS else "branches") + "\n\n")
+
+
+def tables_td(tables_dir) -> tuple:
+    """(les nôtres, tous les noms) : {"calculs": (fichier, nom, texte)}, et
+    les noms des tables du modèle en casefold."""
+    notres, noms = {}, set()
+    for f in sorted(Path(tables_dir).glob("*.tmdl")):
+        texte = f.read_text(encoding="utf-8-sig")
+        nom = _first_group(TABLE_NAME_RE.search(texte)) or f.stem
+        noms |= {nom.casefold(), f.stem.casefold()}
+        m = ANNOT_TD_RE.search(texte)
+        if m:
+            notres.setdefault(m.group(1), (f, nom, texte))
+    return notres, noms
+
+
+def colonne_de_valeur1(texte):
+    """Le nom de la colonne [Value1] d'une table, ou None."""
+    for genre, bloc in split_members(texte):
+        if genre == "column" and re.search(r"^\t\tsourceColumn: \[Value1\][ \t]*$", bloc, re.M):
+            tete = COLONNE_TETE_RE.match(bloc)
+            return _nom_tmdl(tete.group(1)) if tete else None
+    return None
 
 
 def libelle_calcul(vid, tpl, prefixe=""):
@@ -1536,20 +1617,21 @@ def scan_cibles(model_dir, config) -> list:
 #
 #   « kpi » — un dossier par KPI, la base restant DEHORS ; dedans, toutes ses
 #   variations, et un dossier par branche qui porte la mesure de branche et
-#   ses variations :
+#   ses variations. Le « _ » devant le KPI groupe les dossiers : sans lui,
+#   Power BI les trie entre les mesures de base :
 #       _indicateurs\Weight
-#       _indicateurs\Weight\Weight 7d avg
-#       _indicateurs\Weight\YTD\Weight YTD
-#       _indicateurs\Weight\YTD\Weight YTD 7d avg
+#       _indicateurs\_Weight\Weight 7d avg
+#       _indicateurs\_Weight\YTD\Weight YTD
+#       _indicateurs\_Weight\YTD\Weight YTD 7d avg
 #
 # Les deux motifs des settings ne suffisent pas à dire « kpi » : une variation
 # EN BRANCHE prend le motif des variations avec le dossier de la branche pour
-# {baseFolder}, et {baseFolder}\{kpi} redescendrait d'un cran
-# (…\Weight\YTD\Weight). D'où un troisième motif, propre à chaque rangement.
+# {baseFolder}, et {baseFolder}\_{kpi} redescendrait d'un cran
+# (…\_Weight\YTD\_Weight). D'où un troisième motif, propre à chaque rangement.
 RANGEMENTS = ("variation", "kpi")
 DOSSIERS_PAR_KPI = {
-    "variation": "{baseFolder}\\{kpi}",                 # Weight 7d avg
-    "branche": "{baseFolder}\\{kpi}\\{branch}",          # Weight YTD
+    "variation": "{baseFolder}\\_{kpi}",                 # Weight 7d avg
+    "branche": "{baseFolder}\\_{kpi}\\{branch}",          # Weight YTD
     "variation_en_branche": "{baseFolder}",              # Weight YTD 7d avg
 }
 
@@ -2473,6 +2555,9 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
         # l'identique dans toutes les branches (l'ancien tri par ordre
         # d'insertion plaçait la cible différemment selon la branche). `i`
         # départage de façon stable.
+        rang_calcul: dict = {}     # calcul -> sa première clé de tri
+        for r in fp_rows:
+            rang_calcul[r[4]] = min(rang_calcul.get(r[4], r[2]), r[2])
         order_idx = sorted(range(len(fp_rows)),
                            key=lambda i: (kpi_order[fp_rows[i][3]], fp_rows[i][2], i))
         for rank, i in enumerate(order_idx):
@@ -2649,10 +2734,11 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
         # ICP (celle des libellés) : un segment ou un filtre sur TD filtre
         # alors le paramètre. Seulement là où il n'y a encore rien : une
         # relation posée à la main, même vers une autre table, est gardée.
+        rel_path = model_dir / "definition" / "relationships.tmdl"
+        rel_texte = (rel_path.read_text(encoding="utf-8-sig")
+                     if rel_path.exists() else "")
+        ajouts: list = []          # les relations à ajouter
         if relier and textes_fp:
-            rel_path = model_dir / "definition" / "relationships.tmdl"
-            rel_texte = (rel_path.read_text(encoding="utf-8-sig")
-                         if rel_path.exists() else "")
             # une clé répétée : Power BI refuserait la relation au
             # rechargement (le côté « un » doit être unique)
             doublons = doublons_excel(td["path"], lkp_key)
@@ -2667,7 +2753,6 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
                     + ", ".join(doublons[:5]) + (", …" if len(doublons) > 5 else "")
                     + "), Power BI refuserait la relation")
             else:
-                ajouts = []
                 for tname, texte_fp in textes_fp.items():
                     if tname.casefold() == lkp_table.casefold():
                         continue
@@ -2679,10 +2764,64 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
                     ajouts.append(bloc_relation(tname, fp_kpi_col, lkp_table, lkp_key))
                     fp_statuses.append(f"{tname} : relation {fp_kpi_col} → "
                                        f"{lkp_table}[{lkp_key}] créée")
-                if ajouts:
-                    base_rel = rel_texte.rstrip("\n")
-                    fp_writes.append((rel_path, (base_rel + "\n\n" if base_rel else "")
-                                      + "".join(ajouts)))
+
+        # TD_Calculs et TD_Calculs_Branches, reliées aux colonnes Calcul et
+        # Branche de chaque table paramètre (cf. td_table_file)
+        if fp.get("calcTables", True) and textes_fp:
+            gardees = [r for s_ in fp_specs if s_["name"] in textes_fp
+                       for r in fp_rows_pour(s_, fp_rows)]
+            calculs = valeurs_distinctes(sorted(
+                dict.fromkeys(r[4] for r in gardees), key=rang_calcul.get))
+            # le hors-branche d'abord, puis les branches dans l'ordre du config
+            rang_br = {b: i for i, b in enumerate(branches, 1)}
+            brs = valeurs_distinctes(sorted(
+                dict.fromkeys(r[5] for r in gardees),
+                key=lambda b: 0 if b == fp_nobranch else rang_br.get(b, len(rang_br) + 1)))
+            notres, noms_tables = tables_td(tables_dir)
+            noms_tables |= {n.casefold() for n in textes_fp}
+            for role, td_nom, td_col, valeurs in (
+                    ("calculs", TD_CALCULS, fp_calc_col, calculs),
+                    ("branches", TD_BRANCHES, fp_branch_col, brs)):
+                libres = [n for n, texte_fp in textes_fp.items()
+                          if td_col.casefold() in noms_colonnes(texte_fp)]
+                deja = role in notres
+                if deja:
+                    td_path, td_nom, td_texte = notres[role]
+                    cle = colonne_de_valeur1(td_texte)
+                    src = SOURCE_BLOCK_RE.search(td_texte)
+                    if not cle or not src:
+                        fp_statuses.append(f"⚠ {td_nom} : contenu non reconnu, non modifiée")
+                        continue
+                    neuf = td_texte[:src.start(2)] + source_td(valeurs) + td_texte[src.end(2):]
+                    if re.sub(r"\s+", "", neuf) != re.sub(r"\s+", "", td_texte):
+                        fp_writes.append((td_path, neuf))
+                        fp_statuses.append(f"{td_nom} : mise à jour ({len(valeurs)} valeurs)")
+                else:
+                    cle = td_col
+                    # un seul choix : rien à trancher
+                    if role == "branches" and len(valeurs) < 2:
+                        continue
+                libres = [n for n in libres if not relation_presente(
+                    rel_texte + "".join(ajouts), n, td_col, td_nom)]
+                if not deja:
+                    if not libres:
+                        continue          # tout est déjà relié à la main
+                    if td_nom.casefold() in noms_tables:
+                        fp_statuses.append(f"⚠ {td_nom} : une table faite à la main porte "
+                                           "déjà ce nom, gardée telle quelle et non reliée")
+                        continue
+                    fp_writes.append((tables_dir / (td_nom + ".tmdl"),
+                                      td_table_file(td_nom, cle, valeurs)))
+                    model_refs_needed.append(td_nom)
+                    fp_statuses.append(f"{td_nom} : CRÉÉE ({len(valeurs)} valeurs)")
+                for n in libres:
+                    ajouts.append(bloc_relation(n, td_col, td_nom, cle))
+                    fp_statuses.append(f"{n} : relation {td_col} → {td_nom}[{cle}] créée")
+
+        if ajouts:
+            base_rel = rel_texte.rstrip("\n")
+            fp_writes.append((rel_path, (base_rel + "\n\n" if base_rel else "")
+                              + "".join(ajouts)))
 
     # ---- résumé / écriture -----------------------------------------------------
     log(f"{len(bases)} mesure(s) de base : " + ", ".join(bases))

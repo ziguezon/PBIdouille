@@ -6,8 +6,8 @@
 Vérifie :
   1. les motifs de chaque rangement (generate_measures.motifs_dossiers) ;
   2. une vraie génération par KPI : la base reste dans son dossier, ses
-     variations dans <dossier>\\<KPI>, la branche et ses variations dans
-     <dossier>\\<KPI>\\<branche> — cibles comprises ;
+     variations dans <dossier>\\_<KPI>, la branche et ses variations dans
+     <dossier>\\_<KPI>\\<branche> — cibles comprises ;
   3. basculer d'un rangement à l'autre DÉPLACE les mesures (modifiées, pas
      recréées), les bases restent des bases, et le retour rend les dossiers
      d'avant ;
@@ -68,7 +68,7 @@ check("défaut : ceux des settings, la variation en branche comme les autres",
           "{baseFolder}\\_{variation}"))
 check("par KPI : les motifs des settings sont ignorés",
       gm.motifs_dossiers({"folderLayout": "kpi", "displayFolderPattern": "x"})
-      == ("{baseFolder}\\{kpi}", "{baseFolder}\\{kpi}\\{branch}", "{baseFolder}"))
+      == ("{baseFolder}\\_{kpi}", "{baseFolder}\\_{kpi}\\{branch}", "{baseFolder}"))
 check("valeur inconnue = par variation", gm.motifs_dossiers({"folderLayout": "?"})[0]
       == "{baseFolder}")
 
@@ -120,27 +120,27 @@ var_k = [n for n, x in arbre.items() if x["parent"] == K and x["type"] == "varia
 br = next(n for n, x in arbre.items() if x["parent"] == K and x["type"] == "branche")
 sous_br = [n for n, x in arbre.items() if x["parent"] == br]
 check(f"la base « {K} » reste dans {SRC}", dossiers[K] == SRC)
-check(f"ses variations dans {SRC}\\{K} ({len(var_k)})",
-      var_k and all(dossiers[n] == f"{SRC}\\{K}" for n in var_k if not impose(n, arbre)))
-check(f"la mesure de branche « {br} » dans {SRC}\\{K}\\{B}",
-      dossiers[br] == f"{SRC}\\{K}\\{B}")
+check(f"ses variations dans {SRC}\\_{K} ({len(var_k)})",
+      var_k and all(dossiers[n] == f"{SRC}\\_{K}" for n in var_k if not impose(n, arbre)))
+check(f"la mesure de branche « {br} » dans {SRC}\\_{K}\\{B}",
+      dossiers[br] == f"{SRC}\\_{K}\\{B}")
 check(f"… et ses variations avec elle, pas un cran plus bas ({len(sous_br)})",
-      sous_br and all(dossiers[n] == f"{SRC}\\{K}\\{B}" for n in sous_br
+      sous_br and all(dossiers[n] == f"{SRC}\\_{K}\\{B}" for n in sous_br
                       if not impose(n, arbre)))
 imp = [n for n in var_k if impose(n, arbre)]
 imp_br = [n for n in sous_br if impose(n, arbre)]
 check(f"un dossier IMPOSÉ ({{baseFolder}}\\_SVG, {{folder}}\\_CF) reste dans le "
       f"dossier du KPI : {sorted({dossiers[n] for n in imp})}",
-      imp and all(dossiers[n].startswith(f"{SRC}\\{K}\\") for n in imp))
+      imp and all(dossiers[n].startswith(f"{SRC}\\_{K}\\") for n in imp))
 check("… et dans celui de la branche en branche",
-      imp_br and all(dossiers[n].startswith(f"{SRC}\\{K}\\{B}\\") for n in imp_br))
+      imp_br and all(dossiers[n].startswith(f"{SRC}\\_{K}\\{B}\\") for n in imp_br))
 cible = next(n for n, x in arbre.items() if x["type"] == "cible")
 var_c = [n for n, x in arbre.items() if x["parent"] == cible and x["type"] == "variation"]
-check(f"la cible reste dans _cibles, ses variations dans _cibles\\{K}",
+check(f"la cible reste dans _cibles, ses variations dans _cibles\\_{K}",
       dossiers[cible] == "_cibles" and var_c
-      and all(dossiers[n] == f"_cibles\\{K}" for n in var_c))
+      and all(dossiers[n] == f"_cibles\\_{K}" for n in var_c))
 check("un dossier par KPI : chaque KPI a le sien",
-      all(dossiers[n] == f"{SRC}\\{arbre[n]['kpi']}"
+      all(dossiers[n] == f"{SRC}\\_{arbre[n]['kpi']}"
           for n, x in arbre.items() if x["type"] == "variation" and x["parent"] in bases
           and not impose(n, arbre)))
 

@@ -97,29 +97,49 @@ def branches(project) -> list:
     return list(br.keys()) if isinstance(br, dict) else []
 
 
+def _bases(project) -> list:
+    """Les mesures de BASE, lues dans le modèle comme la génération les lit,
+    sans celles des dossiers de cibles. [] sans config, ou si rien n'est lu."""
+    config = read_config(project)
+    if not config:
+        return []
+    try:
+        existantes, bases = _gm.read_measures(project.model_dir, config)
+    except (Exception, SystemExit):     # modèle illisible : rien de sûr à offrir
+        return []
+    source = ((config.get("settings") or {}).get("sourceFolder") or "").lower()
+    cibles = [str(s.get("folder") or "").strip()
+              for s in (config.get("kpiMeasureFolders") or []) if isinstance(s, dict)]
+    cibles = [d for d in cibles if d and d.lower() != source]
+    return [n for n in bases
+            if not any(_gm.folder_matches(existantes[n]["folder"], d) for d in cibles)]
+
+
 def kpis(project) -> list:
-    """KPI distincts via la table paramètre résolue (réutilise propagate_cf).
-    RuntimeError actionnable si rien ne se résout (config d'un autre rapport,
-    ou pas de config choisi — bouton « Config… »)."""
+    """KPI distincts : ceux de la table paramètre résolue (réutilise
+    propagate_cf), sinon les mesures de base du modèle. Un rapport sans
+    paramètre de champ, ou dont les tables ne sont pas encore générées, a
+    quand même ses KPI. RuntimeError actionnable si rien ne se résout."""
     if project.model_dir is None:
         raise RuntimeError("Le rapport ne référence aucun modèle local accessible.")
     name = field_parameter(project)
-    tmdl = Path(project.model_dir) / "definition" / "tables" / (name + ".tmdl")
-    if not tmdl.exists():
-        cands = candidate_parameters(project)
-        cfg = project.config_json
-        raise RuntimeError(
-            "table paramètre introuvable dans ce modèle, essayé : "
-            + ", ".join(cands)
-            + (f" (config : {cfg})" if cfg.exists()
-               else f" (AUCUN config chargé, attendu : {cfg})")
-            + ". Cliquer sur le bouton du chemin du config (sous la barre du projet) pour choisir le measures_config.json de CE rapport, "
-              "ou vérifier ses tables paramètre (⚙ Réglages)."
-        )
-    try:
-        return _pcf.kpis_from_parameter(project.model_dir, name)
-    except SystemExit as e:
-        raise RuntimeError(str(e))
+    trouves, erreur = [], ""
+    if (Path(project.model_dir) / "definition" / "tables" / (name + ".tmdl")).exists():
+        try:
+            trouves = _pcf.kpis_from_parameter(project.model_dir, name)
+        except SystemExit as e:
+            erreur = str(e)
+    trouves = trouves or _bases(project)
+    if trouves:
+        return trouves
+    cfg = project.config_json
+    raise RuntimeError(erreur or (
+        "ni table paramètre (essayé : " + ", ".join(candidate_parameters(project))
+        + f"), ni mesure de base dans la table « {entity(project)} »"
+        + (f" (config : {cfg})" if cfg.exists()
+           else f" (AUCUN config chargé, attendu : {cfg})")
+        + ". Choisir le measures_config.json de CE rapport avec 📄, ou vérifier "
+          "la table et le dossier des mesures (⚙ Réglages)."))
 
 
 def measures(project) -> list:

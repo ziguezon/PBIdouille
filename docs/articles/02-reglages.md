@@ -68,9 +68,10 @@ le config ne demande plus.
 | Choix | `Weight 7d avg` | `Weight YTD 7d avg` |
 |---|---|---|
 | **par variation** | `_indicateurs\_7d avg` | `_indicateurs\__YTD\_7d avg` |
-| **par ICP** | `_indicateurs\Weight` | `_indicateurs\Weight\YTD` |
+| **par ICP** | `_indicateurs\_Weight` | `_indicateurs\_Weight\YTD` |
 
-Par ICP, les deux motifs de dossier ne servent pas et sont grisés. Changer de rangement
+Par ICP, le `_` garde les dossiers ensemble, à part des mesures de base. Les deux
+motifs de dossier ne servent pas et sont grisés. Changer de rangement
 déplace les mesures existantes à la prochaine génération : elles sont **modifiées**, pas
 recréées.
 

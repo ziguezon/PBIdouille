@@ -817,6 +817,7 @@ class ReportTab(QWidget):
             verbose=self.chk_prop_verbose.isChecked(),
             cible_folders=self._cible_folders(),
             portee=self.portee(),
+            kpis=self._lire_kpis() or None,      # relus : le modèle a pu changer
         )
         return (propagate_cf.propagate_regles, kwargs, not dry,
                 "Propagation des attributs")
@@ -832,6 +833,7 @@ class ReportTab(QWidget):
             verbose=self.chk_prop_verbose.isChecked(),
             cible_folders=self._cible_folders(),
             portee=self.portee(),
+            kpis=self._lire_kpis() or None,      # relus : le modèle a pu changer
         )
         return (propagate_cf.propagate_branches, kwargs, not dry,
                 "Propagation vers les branches")

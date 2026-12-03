@@ -637,7 +637,7 @@ class ConfigTab(QWidget):
                 "Vide = le displayFolderPattern des settings. Placeholders : "
                 "{folder} {baseFolder} {variation} {kpi} {branch}.\n"
                 "Dossiers rangés PAR ICP (⚙ Réglages → Génération) : {baseFolder}\n"
-                "y est le dossier de l'ICP (_indicateurs\\Weight), pour que la\n"
+                "y est le dossier de l'ICP (_indicateurs\\_Weight), pour que la\n"
                 "mesure reste avec son ICP."),
         self.cmb_folder_var = QComboBox()   # non éditable : ids existants
         add_row("folderVariation :", self.cmb_folder_var,
@@ -937,6 +937,7 @@ class ConfigTab(QWidget):
         self.g_lkp_key = line("Colonne clé = nom de la mesure (ex. mesure).")
         self.g_lkp_label = line("Colonne du libellé affiché (ex. libelle_indicateur).")
         self.g_fp_relier = check("Relier la colonne ICP de chaque table à cette table")
+        self.g_fp_td = check("Créer et relier TD_Calculs et TD_Calculs_Branches")
         self.g_icp_colonnes = line("Colonnes qui disent l'ICP choisi, séparées par ;")
         self.g_icp_prefixe = line("Début du nom des mesures « ICP choisi ».")
         self.g_icp_prefixe.setPlaceholderText(gm.ICP_CHOISI_DEFAUT)
@@ -997,6 +998,17 @@ class ConfigTab(QWidget):
              "est laissée telle quelle.\n"
              "La colonne clé ne doit pas avoir de doublon : sinon Power BI\n"
              "refuse la relation au rechargement."),
+            (None, self.g_fp_td,
+             "Coché : la génération crée et tient à jour deux tables, reliées\n"
+             "aux colonnes Calcul et Branche de chaque table paramètre :\n"
+             "   TD_Calculs[Calcul] → P_Indicateurs_…[Calcul]\n"
+             "   TD_Calculs_Branches[Branche] → P_Indicateurs_…[Branche]\n"
+             "Un seul segment filtre alors toutes les tables paramètre.\n\n"
+             "TD_Calculs_Branches n'est créée que s'il y a au moins deux choix\n"
+             "(Réel et YTD, par exemple).\n"
+             "Une colonne qui a déjà une relation est laissée telle quelle, et\n"
+             "une table faite à la main sous ce nom aussi.\n"
+             "Décoché : rien n'est créé ni mis à jour, rien n'est supprimé."),
             ("ICP choisi, colonnes :", self.g_icp_colonnes,
              "Pour les mesures « ICP choisi » (case d'une variation) : les\n"
              "colonnes où un segment choisit l'ICP, séparées par ;\n"
@@ -1080,6 +1092,7 @@ class ConfigTab(QWidget):
         self.g_lkp_key.setText(lkp.get("keyColumn", "") or "")
         self.g_lkp_label.setText(lkp.get("labelColumn", "") or "")
         self.g_fp_relier.setChecked(bool(fp.get("relateKpiColumn", True)))
+        self.g_fp_td.setChecked(bool(fp.get("calcTables", True)))
         icp = self._config.get("selectedKpi") or {}
         self.g_icp_colonnes.setText("; ".join(str(c) for c in (icp.get("columns") or [])))
         self.g_icp_prefixe.setText(str(icp.get("prefix") or ""))
@@ -1129,6 +1142,10 @@ class ConfigTab(QWidget):
                 fp.pop("relateKpiColumn", None)
             else:
                 fp["relateKpiColumn"] = False
+            if self.g_fp_td.isChecked():
+                fp.pop("calcTables", None)
+            else:
+                fp["calcTables"] = False
         # les mesures « ICP choisi » : leurs réglages vivent à part, ils ne
         # dépendent pas des tables paramètre (une colonne de segment suffit)
         icp = dict(config.get("selectedKpi") or {})
@@ -1325,7 +1342,7 @@ class ConfigTab(QWidget):
         self.g_folderLayout = QComboBox()
         self.g_folderLayout.addItem("par variation : _indicateurs\\_7d avg\\Weight 7d avg",
                                     "variation")
-        self.g_folderLayout.addItem("par ICP : _indicateurs\\Weight\\Weight 7d avg", "kpi")
+        self.g_folderLayout.addItem("par ICP : _indicateurs\\_Weight\\Weight 7d avg", "kpi")
         self.g_folderLayout.currentIndexChanged.connect(self._on_folder_layout)
         self.g_overwrite = check("overwriteExisting : réécrit les mesures générées existantes")
         self.g_removeOrphans = check("removeOrphans : supprime les mesures générées absentes du config")
@@ -1455,11 +1472,12 @@ class ConfigTab(QWidget):
              "   _indicateurs\\__YTD\\_7d avg\\Weight YTD 7d avg\n"
              "Les deux motifs ci-dessous décident des noms.\n\n"
              "PAR ICP : un dossier par ICP, la base restant dehors ; dedans,\n"
-             "toutes ses variations et un dossier par branche :\n"
+             "toutes ses variations et un dossier par branche. Le « _ »\n"
+             "garde les dossiers ensemble, à part des mesures :\n"
              "   _indicateurs\\Weight\n"
-             "   _indicateurs\\Weight\\Weight 7d avg\n"
-             "   _indicateurs\\Weight\\YTD\\Weight YTD\n"
-             "   _indicateurs\\Weight\\YTD\\Weight YTD 7d avg\n"
+             "   _indicateurs\\_Weight\\Weight 7d avg\n"
+             "   _indicateurs\\_Weight\\YTD\\Weight YTD\n"
+             "   _indicateurs\\_Weight\\YTD\\Weight YTD 7d avg\n"
              "Les motifs ci-dessous sont alors ignorés.\n\n"
              "Changer de rangement DÉPLACE les mesures déjà générées à la\n"
              "prochaine génération (elles sont « modifiées », rien n'est\n"

@@ -223,6 +223,8 @@ conf["fieldParameter"] = dict(conf.get("fieldParameter") or {})
 for k in ("tableNames", "tableNamesByKpi", "tableNamesKpiBase", "tableName"):
     conf["fieldParameter"].pop(k, None)
 conf["fieldParameter"]["enabled"] = True
+# ici on suit la colonne ICP seule (TD_Calculs : test_tables_td.py)
+conf["fieldParameter"]["calcTables"] = False
 conf["fieldParameter"]["tables"] = [{"name": "P_desk"}]
 conf["fieldParameter"]["kpiLabelLookup"] = {"table": "TD_Indicateurs", "keyColumn": "mesure",
                                             "labelColumn": "libelle_indicateur"}

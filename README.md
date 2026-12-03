@@ -231,6 +231,13 @@ dans Desktop, qui suit les références. **La relation** `TD → Indicateur`
 relation et que les deux tables ne sont pas déjà reliées ; une clé répétée
 dans l'Excel des indicateurs (`doublons_excel`) l'empêche.
 
+**`TD_Calculs` et `TD_Calculs_Branches`** (`calcTables`, vrai par défaut) :
+deux tables calculées, une rangée par calcul et par valeur de branche, reliées
+aux colonnes Calcul et Branche de chaque table paramètre. La seconde n'est
+créée qu'à partir de deux valeurs. L'annotation `PBIdouille_Table` les
+reconnaît même renommées ; une table faite à la main sous ce nom n'est jamais
+touchée, et une colonne déjà reliée le reste.
+
 **Le DAX sous le « = »** : `measure_block` écrit toujours une ligne vide
 indentée (`\t\t\t`) juste après `measure 'Nom' =`, puis le DAX. C'est la forme
 que Desktop enregistre pour une mesure tapée avec un retour à la ligne après
@@ -624,20 +631,22 @@ _indicateurs\__YTD\_7d avg\Weight YTD 7d avg
 
 `"kpi"` : un dossier **par ICP**, la base restant **dehors** ; dedans, toutes
 ses variations, et un dossier par branche qui porte la mesure de branche et
-ses variations. Les deux motifs des settings sont alors ignorés.
+ses variations. Les deux motifs des settings sont alors ignorés. Le `_` devant
+l'ICP garde les dossiers ensemble : sans lui, Power BI les trie entre les
+mesures de base.
 
 ```
 _indicateurs\Weight                          (la base)
-_indicateurs\Weight\Weight 7d avg
-_indicateurs\Weight\YTD\Weight YTD
-_indicateurs\Weight\YTD\Weight YTD 7d avg
-_cibles\Weight\Weight cible écart           (les cibles pareil, sous leur dossier)
+_indicateurs\_Weight\Weight 7d avg
+_indicateurs\_Weight\YTD\Weight YTD
+_indicateurs\_Weight\YTD\Weight YTD 7d avg
+_cibles\_Weight\Weight cible écart           (les cibles pareil, sous leur dossier)
 ```
 
 Les deux motifs ne pouvaient pas dire « par ICP » à eux seuls : une variation
 **en branche** prend le motif des variations avec le dossier de la branche
-pour `{baseFolder}`, et `{baseFolder}\{kpi}` la rangerait un cran trop bas
-(`…\Weight\YTD\Weight`). Le rangement par ICP a donc ses trois motifs à lui
+pour `{baseFolder}`, et `{baseFolder}\_{kpi}` la rangerait un cran trop bas
+(`…\_Weight\YTD\_Weight`). Le rangement par ICP a donc ses trois motifs à lui
 (`generate_measures.DOSSIERS_PAR_KPI`). Une variation qui **impose** son
 dossier (`{baseFolder}\_SVG`, `{folder}\_CF`) le garde, mais `{baseFolder}`
 y désigne le dossier de l'ICP : la sparkline de Weight reste dans le dossier de
