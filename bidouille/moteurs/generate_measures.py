@@ -352,113 +352,6 @@ def format_symbol(sym) -> str:
     return escape_literal(sym)
 
 
-# « <<each ALLSELECTED({table})>> » : le fragment est répété une fois par table
-# de la portée du KPI, séparé par des virgules. C'est LE jeton générique — la
-# fonction DAX est écrite par toi, pas imposée par l'outil, donc ALL,
-# ALLSELECTED, REMOVEFILTERS, ALLEXCEPT, CROSSFILTER… tout passe.
-EACH_RE = re.compile(r"<<each\s+(.+?)>>", re.S)
-
-# tables citées par un DAX : 'weight obs'[weight] ou Table[col] — jamais une
-# simple référence de mesure [Weight] (rien devant le crochet).
-TABLE_IN_DAX_RE = re.compile(
-    r"'((?:[^']|'')+)'\s*\[|(?<![A-Za-z0-9_'\]])([A-Za-z_][A-Za-z0-9_]*)\s*\[")
-
-
-def tables_from_dax(dax) -> list:
-    """Tables citées par une expression DAX, dans l'ordre d'apparition et sans
-    doublon : « CALCULATE(SUM('weight obs'[weight]), 'dim_Date'[x]=1) » donne
-    ['weight obs', 'dim_Date']. Sert de portée par DÉFAUT quand rien n'est
-    déclaré pour ce KPI."""
-    if not dax:
-        return []
-    trouve = []
-    for m in TABLE_IN_DAX_RE.finditer(dax):
-        nom = (m.group(1) or m.group(2) or "").replace("''", "'")
-        if nom and nom not in trouve:
-            trouve.append(nom)
-    return trouve
-
-
-def expand_each(text, tables, sep=", "):
-    """Développe les « <<each …>> » de `text` : le fragment est répété pour
-    chaque table, avec {table} = la référence DAX ('steps') et {tableName} =
-    le nom nu (steps). Sans table, le jeton est LAISSÉ en place — process()
-    saute alors la mesure au lieu d'en écrire une bancale."""
-    if not text or "<<each" not in text:
-        return text
-    if not tables:
-        return text
-    refs = [dax_table_ref(x) for x in tables]
-
-    def repl(m):
-        frag = m.group(1).strip()
-        return sep.join(frag.replace("{table}", r)
-                            .replace("{tableName}", str(n))
-                        for r, n in zip(refs, tables))
-
-    return EACH_RE.sub(repl, text)
-
-
-def read_kpi_tables(spec, model_dir, default_xlsx, default_key, log=print) -> dict:
-    """{KPI: [tables]} — la portée de chaque KPI, lue dans UNE COLONNE de
-    l'Excel des indicateurs (TD_Indicateurs) :
-
-        "kpiTables": { "column": "tables" }
-
-    L'attribut vit ainsi avec LE RAPPORT. Le measures_config.json, lui, voyage
-    d'un rapport à l'autre : y écrire des noms de KPI le rendrait faux dès sa
-    réutilisation ailleurs — c'est pourquoi il ne retient que le nom de la
-    colonne, et rien de spécifique au rapport.
-
-    Une cellule liste les tables séparées par des virgules (ou des
-    points-virgules) : « steps, dim_Date ». Cellule vide = ce KPI n'a pas de
-    portée, donc pas la variation."""
-    if not isinstance(spec, dict):
-        return {}
-    col = spec.get("column")
-    if not col:
-        return {}
-    xlsx = Path(spec.get("xlsx") or default_xlsx)
-    if not xlsx.is_absolute():
-        xlsx = Path(model_dir).parent / xlsx
-    try:
-        brut = read_attribute_map(xlsx, spec.get("keyColumn") or default_key, col)
-    except SystemExit as e:
-        log(f"⚠ portée par ICP : {e}, colonne « {col} » ignorée.")
-        return {}
-    out = {}
-    for kpi, val in brut.items():
-        tables = [x.strip() for x in re.split(r"[;,]", str(val)) if x.strip()]
-        if tables:
-            out[kpi] = tables
-    return out
-
-
-def complete_kpi_tables(portees, existing, bases, actif, log=print) -> dict:
-    """Complète les portées manquantes en LISANT le DAX de la mesure de base :
-    « SUM('weight obs'[weight]) » donne la portée ['weight obs'].
-
-    Ne touche jamais à ce que la colonne de TD_Indicateurs a déclaré — celle-ci
-    reste la référence, la déduction ne sert qu'aux KPI qu'elle ne couvre pas.
-    Ce que la déduction trouve est écrit au journal : elle voit TOUTES les
-    tables citées, y compris une table de dates utilisée dans un filtre, ce qui
-    n'est pas toujours la portée voulue."""
-    if not actif:
-        return portees
-    out = dict(portees)
-    deduits = []
-    for b in bases:
-        if b in out:
-            continue
-        tables = tables_from_dax((existing.get(b) or {}).get("dax"))
-        if tables:
-            out[b] = tables
-            deduits.append(f"{b} -> {', '.join(tables)}")
-    if deduits:
-        log("Portée déduite du DAX (à vérifier) : " + " · ".join(deduits))
-    return out
-
-
 def dax_table_ref(name) -> str:
     """Référence DAX d'une table : toujours entre apostrophes — valide même
     pour un nom simple, et indispensable dès qu'il contient une espace."""
@@ -543,30 +436,6 @@ def dax_icp_choisi(colonnes, membres, libelles=None) -> tuple:
     dax = ("VAR _icp = " + choix + "\nRETURN\n    SWITCH(_icp,\n"
            + "\n".join(cas) + "\n        BLANK()\n    )")
     return dax, doublons
-
-
-def kpi_table_tokens(tables) -> dict:
-    """Jetons « portée » dérivés de la liste de tables d'UN KPI.
-
-    Résout le cas « parfois une table, parfois plusieurs » : ALL() ne prend
-    qu'une table à la fois, donc N tables donnent N filtres SÉPARÉS — la seule
-    forme correcte dans un CALCULATE. Le DAX de la variation s'écrit une fois,
-    pour 1 comme pour N tables :
-
-        CALCULATE({baseRef}, <<allTables>>)
-          1 table  -> CALCULATE([Weight], ALL('weight obs'))
-          2 tables -> CALCULATE([Steps], ALL('steps'), ALL('dim_Date'))
-
-    Liste vide -> aucun jeton : le <<...>> reste, et process() saute la mesure
-    en le disant (un KPI sans portée déclarée n'a pas cette variation)."""
-    refs = [dax_table_ref(x) for x in (tables or []) if str(x).strip()]
-    if not refs:
-        return {}
-    return {
-        "tables": ", ".join(refs),
-        "allTables": ", ".join("ALL(" + r + ")" for r in refs),
-        "removeFilters": ", ".join("REMOVEFILTERS(" + r + ")" for r in refs),
-    }
 
 
 def resolve_format(fmt, base_fmt, symbols=None, fallback=DELTA_FALLBACK):
@@ -1408,9 +1277,8 @@ def indicateurs_xlsx(config, project_dir=None) -> dict:
     """Définition résolue de l'Excel des indicateurs :
     {path (absolu si project_dir donné), keyColumn, fillColumn, textColumn}.
 
-    `hardcodedAttributes.xlsx` / `.keyColumn` et `kpiTables.xlsx` / `.keyColumn`
-    restent acceptés comme SURCHARGES locales (configs existants), mais le
-    défaut vient d'ici."""
+    `hardcodedAttributes.xlsx` / `.keyColumn` restent acceptés comme SURCHARGES
+    locales (configs existants), mais le défaut vient d'ici."""
     spec = dict(INDICATEURS_DEFAUT)
     bloc = (config or {}).get("indicateursXlsx")
     if isinstance(bloc, dict):
@@ -1780,8 +1648,6 @@ def generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print,
 # les jetons {…} du DAX, dans l'ordre où on les présente
 JETONS_DAX = ("{base}", "{baseRef}", "{kpi}", "{kpiRef}", "{branch}", "{variation}",
               "{date}", "{deltaScale}", "{baseFormatString}")
-JETONS_PORTEE = ("<<tables>>", "<<allTables>>", "<<removeFilters>>",
-                 "<<each ALLSELECTED({table})>>")
 _VARIATION_SONDE = "⟦jetons⟧"
 ATTRIBUT_TOUJOURS_PROPOSE = "direction"
 _SEP_SONDE = "⟦|⟧"
@@ -1801,7 +1667,7 @@ def apercu_jetons(model_dir, config, variation="", cache_excel=None) -> dict:
 
     Rend {"bases": [{nom, mesure, kpi, branche, cible, valeurs}],
     "attributs": [{jeton, colonne, declare, absente, valeurs}],
-    "portee": [jetons], "colonnes": [en-têtes de l'Excel]}.
+    "colonnes": [en-têtes de l'Excel]}.
     `valeurs` : jeton -> texte, ou None si ce KPI n'a pas de valeur."""
     global _CACHE_LIGNES
     import copy
@@ -1828,7 +1694,6 @@ def apercu_jetons(model_dir, config, variation="", cache_excel=None) -> dict:
         finally:
             _CACHE_LIGNES = avant
     deja = {str(c).lower() for c in declares.values()}
-    portee = list(JETONS_PORTEE) if cfg.get("kpiTables") else []
     jetons = dict(declares)
     attributs = [{"jeton": "<<" + lab + ">>", "colonne": col, "declare": True,
                   "absente": False} for lab, col in declares.items()]
@@ -1862,7 +1727,7 @@ def apercu_jetons(model_dir, config, variation="", cache_excel=None) -> dict:
     variations[_VARIATION_SONDE] = dict(modele, namePattern="{base} " + _VARIATION_SONDE,
                                         dax=_SEP_SONDE.join(JETONS_DAX))
     sondes: dict = {}
-    for i, jeton in enumerate([a["jeton"] for a in attributs if not a["absente"]] + portee):
+    for i, jeton in enumerate(a["jeton"] for a in attributs if not a["absente"]):
         vid = f"{_VARIATION_SONDE} {i}"
         sondes[vid] = jeton
         variations[vid] = dict(modele, namePattern="{base} " + vid, dax=jeton)
@@ -1902,7 +1767,7 @@ def apercu_jetons(model_dir, config, variation="", cache_excel=None) -> dict:
         else:
             b["valeurs"][sondes[vid]] = n.get("dax")
     return {"bases": list(bases.values()), "attributs": attributs,
-            "portee": portee, "colonnes": colonnes}
+            "colonnes": colonnes}
 
 
 def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print) -> dict:
@@ -1982,14 +1847,6 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
         for label, col in hardcoded["tokens"].items():
             hc[label] = read_attribute_map(hx, hkey, col)
 
-    # portée par KPI -> jetons <<tables>> / <<allTables>> / <<removeFilters>>.
-    # Source à privilégier : une colonne de TD_Indicateurs (cf. read_kpi_tables)
-    kpi_tables = read_kpi_tables(
-        config.get("kpiTables"), model_dir, td["path"], td["keyColumn"], log)
-    if kpi_tables:
-        log(f"Portée par ICP : {len(kpi_tables)} ICP avec des tables déclarées.")
-    kpi_tables_auto = bool((config.get("kpiTables") or {}).get("fromMeasureDax"))
-
 
     def branch_variation_ids(branch_id, bdef):
         return variations_de_branche(branch_id, bdef, variations)
@@ -2027,12 +1884,9 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
         raise SystemExit(f"Aucune mesure de base dans '{source_table}' "
                          f"(dossier '{source_folder}').")
 
-    # portées manquantes : déduites du DAX des bases si l'option est active
-    kpi_tables = complete_kpi_tables(kpi_tables, mesures_source, bases,
-                                     kpi_tables_auto, log)
-
     # ---- compute : les specs de toutes les mesures générées ------------------
     created, updated, unchanged, skipped, removed = [], [], [], [], []
+    orphans = []             # orphelines laissées dans le modèle
     preserved_names = set()  # mesures demandées, conservées sans écrasement
     planned: dict = {}       # tag -> spec {name, dax, fmt, folder, desc, data_cat}
     planned_names: dict = {} # nom de mesure -> tag propriétaire (dédup par NOM)
@@ -2110,14 +1964,6 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
                   .replace("{variation}", vid)
                   .replace("{deltaScale}", delta_scale)
                   .replace("{baseFormatString}", chaine_dax(base_fmt)))
-            # portée par KPI (config, pas Excel) : les cibles héritent de celle
-            # de LEUR KPI, puisque kpi_lbl vaut le KPI même pour « Weight cible »
-            portee = kpi_tables.get(kpi_lbl)
-            for label, v in kpi_table_tokens(portee).items():
-                s = s.replace("<<" + label + ">>", v)
-            # jeton générique : la fonction DAX vient de TOI, on ne fait que la
-            # répéter par table (<<each ALLSELECTED({table})>>)
-            s = expand_each(s, portee)
             return s
 
         name = expand(tpl.get("namePattern"))
@@ -2579,7 +2425,7 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
                 if remove_orphans:
                     removed.append(info["name"])
                     continue          # orpheline supprimée
-                # orpheline conservée telle quelle
+                orphans.append(info["name"])     # conservée telle quelle
         kept.append([kind, ctext])
 
     # insertion : après la dernière mesure conservée, sinon avant la 1re partition
@@ -2854,7 +2700,7 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
             d["etat"] = d["etat"] or etats_fp.get(d["name"], "")
     stats = {"bases": bases, "created": created, "updated": updated,
              "unchanged": unchanged, "skipped": skipped, "removed": removed,
-             "fp_statuses": fp_statuses, "dry_run": bool(dry_run),
+             "orphans": orphans, "fp_statuses": fp_statuses, "dry_run": bool(dry_run),
              "arbre": list(arbre.values()),
              "parametres": fp_detail,
              "parametres_colonnes": {"kpi": fp_kpi_col, "calcul": fp_calc_col,

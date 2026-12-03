@@ -60,10 +60,6 @@ ROLES = {
     "{date}": "la colonne de dates",
     "{deltaScale}": "100 si la base est en %, sinon 1",
     "{baseFormatString}": "le format de la base, en texte DAX",
-    "<<tables>>": "les tables de l'ICP, en liste",
-    "<<allTables>>": "ALL() sur chaque table de l'ICP",
-    "<<removeFilters>>": "REMOVEFILTERS() sur chaque table de l'ICP",
-    "<<each ALLSELECTED({table})>>": "la fonction, répétée par table",
 }
 
 
@@ -286,26 +282,15 @@ class ExplorateurJetons(QWidget):
         return next((b["kpi"] for b in self._donnees.get("bases") or []
                      if b["nom"] == base), "")
 
-    def _groupe(self, titre) -> QTreeWidgetItem:
-        g = QTreeWidgetItem([titre])
-        f = QFont(g.font(0))
-        f.setBold(True)
-        g.setFont(COL_JETON, f)
-        g.setForeground(COL_JETON, QBrush(QColor(TEXT_DIM)))
-        g.setFlags(Qt.ItemIsEnabled)
-        self.arbre.addTopLevelItem(g)
-        g.setFirstColumnSpanned(True)
-        return g
-
-    def _ligne(self, jeton, valeur, role, ou, couleur, vide=""):
-        it = QTreeWidgetItem([jeton, valeur if valeur is not None else vide, role, ou])
+    def _ligne(self, jeton, valeur, role, ou, couleur):
+        it = QTreeWidgetItem([jeton, valeur, role, ou])
         it.setFont(COL_JETON, POLICE_CODE)
         it.setFont(COL_VALEUR, POLICE_CODE)
         it.setForeground(COL_JETON, QBrush(QColor(couleur)))
-        it.setForeground(COL_VALEUR, QBrush(QColor(YELLOW if valeur is None else TEXT)))
+        it.setForeground(COL_VALEUR, QBrush(QColor(TEXT)))
         it.setForeground(COL_ROLE, QBrush(QColor(TEXT_DIM)))
         it.setForeground(COL_OU, QBrush(QColor(TEXT_MUTED)))
-        it.setToolTip(COL_VALEUR, valeur if valeur is not None else vide)
+        it.setToolTip(COL_VALEUR, valeur)
         it.setToolTip(COL_OU, ou)
         it.setData(COL_JETON, Qt.UserRole, jeton)
         self.arbre.addTopLevelItem(it)
@@ -327,15 +312,8 @@ class ExplorateurJetons(QWidget):
         self.lbl_note.setText(self._note(b))
         val = b["valeurs"]
         for j, role in ROLES.items():
-            if j.startswith("{"):
-                v = self._variation if j == "{variation}" else val.get(j)
-                self._ligne(j, v if v is not None else "", role, ou_se_regle(j, b), BLUE)
-        portee = self._donnees.get("portee") or []
-        if portee:                  # un ancien config (kpiTables) les utilise encore
-            self._groupe("<<…>>  Tables de l'ICP (ancien réglage kpiTables du config)")
-            for j in portee:
-                self._ligne(j, val.get(j), ROLES.get(j, ""), "JSON brut → kpiTables",
-                            ACCENT, vide="aucune table pour cet ICP")
+            v = self._variation if j == "{variation}" else val.get(j)
+            self._ligne(j, v if v is not None else "", role, ou_se_regle(j, b), BLUE)
         self.arbre.resizeColumnToContents(COL_JETON)
 
     def _remplir_attributs(self) -> None:

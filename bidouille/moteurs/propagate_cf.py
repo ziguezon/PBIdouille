@@ -247,7 +247,7 @@ def kpis_from_parameter(semantic_dir: Path, field_parameter: str = FIELD_PARAMET
 # mêmes réglages de propagation : un fichier PAR rapport les faisait diverger à
 # chaque nouvelle copie. Pas dans measures_config.json, qui voyage d'un rapport
 # à l'autre : y écrire des noms de KPI le rendrait faux dès sa réutilisation
-# ailleurs (même raison que pour kpiTables, cf. read_kpi_tables).
+# ailleurs.
 #
 # Contrepartie assumée : deux rapports DIFFÉRENTS dans un même dossier
 # partageraient aussi leurs groupes. Un KPI absent d'un modèle y est ignoré

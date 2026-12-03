@@ -30,9 +30,58 @@ from qtpy.QtWidgets import (
 from core import model_reader
 from core.journal import Journal
 from core.runner import ToolRunner
-from core.theme import TEXT_DIM, YELLOW
+from core.theme import BLUE, GREEN, ORANGE, TEXT_DIM, TEXT_MUTED, YELLOW
 
 import generate_measures
+
+
+def bilan_generation(stats) -> list:
+    """Le bilan d'une génération, pour `Journal.fin` : combien de mesures
+    créées, modifiées, supprimées et inchangées (toujours dites, même à zéro),
+    puis ce qui sort de l'ordinaire, puis les tables paramètre."""
+    if not stats:
+        return []
+    apercu = stats.get("dry_run")
+
+    def n(cle):
+        return len(stats.get(cle) or ())
+
+    def pluriel(nb, mot):
+        return f"{nb} {mot}" + ("s" if nb > 1 else "")
+
+    def compte(nb, fait, a_faire, couleur):
+        return (f"{nb} {a_faire}" if apercu else pluriel(nb, fait),
+                couleur if nb else TEXT_MUTED)
+
+    mesures = [compte(n("created"), "créée", "à créer", GREEN),
+               compte(n("updated"), "modifiée", "à modifier", BLUE),
+               compte(n("removed"), "supprimée", "à supprimer", ORANGE),
+               (pluriel(n("unchanged"), "inchangée"),
+                TEXT_DIM if n("unchanged") else TEXT_MUTED)]
+    if n("skipped"):
+        mesures.append((pluriel(n("skipped"), "ignorée"), YELLOW))
+    if n("orphans"):
+        nb = n("orphans")
+        mesures.append((f"{nb} orpheline{'s' if nb > 1 else ''} "
+                        f"gardée{'s' if nb > 1 else ''}", YELLOW))
+    rangees = [("Mesures", mesures)]
+
+    etats = [d.get("etat") for d in stats.get("parametres") or ()]
+    if etats:
+        nouvelles, modifiees, pareilles = (
+            etats.count(e) for e in ("nouvelle", "modifiée", "inchangée"))
+        autres = len(etats) - nouvelles - modifiees - pareilles
+        tables = []
+        if nouvelles:
+            tables.append(compte(nouvelles, "créée", "à créer", GREEN))
+        if modifiees:
+            tables.append(compte(modifiees, "modifiée", "à modifier", BLUE))
+        if pareilles:
+            tables.append((pluriel(pareilles, "inchangée"), TEXT_DIM))
+        if autres:
+            tables.append((pluriel(autres, "ignorée"), YELLOW))
+        rangees.append(("Paramètres", tables))
+    return rangees
 
 
 class ModelTab(QWidget):
@@ -48,6 +97,7 @@ class ModelTab(QWidget):
         self.project = None
         self._runner = None
         self._failed = False
+        self._stats = None       # ce que le dernier run a rendu (cf. bilan)
         self._non_sauve = False
         # posé par l'onglet Mesures : écrit le config, rend True si c'est fait.
         # Sert à « Enregistrer puis générer » (cf. _run).
@@ -163,6 +213,7 @@ class ModelTab(QWidget):
             return
 
         self._failed = False
+        self._stats = None
         self.journal.lancement("Génération des mesures", apercu=dry)
         r = ToolRunner(generate_measures.generate, titre_attente="Génération des mesures…",
                        model_dir=str(self.project.model_dir),
@@ -203,12 +254,13 @@ class ModelTab(QWidget):
             return bool(self.sauver())
         return clic is b_ancien
 
-    def _apres_succes(self, _resultat):
+    def _apres_succes(self, stats):
         """Génération terminée SANS erreur. Si elle a réellement écrit, le
         modèle a changé : on prévient l'application pour que les onglets qui
         lisent le modèle revoient la liste des KPI. Sans ça, propager juste
         après générait sur une liste périmée — il fallait recharger le rapport
         à la main pour voir un KPI tout neuf."""
+        self._stats = stats
         if getattr(self, "_ecriture", False):
             self.modele_genere.emit()
 
@@ -218,7 +270,8 @@ class ModelTab(QWidget):
 
     def _done(self):
         self._runner = None
-        self.journal.fin(echec=self._failed)
+        self.journal.fin(echec=self._failed,
+                         bilan=bilan_generation(self._stats))
         self.btn_generate.setEnabled(True)
 
     def set_unsaved(self, unsaved: bool):

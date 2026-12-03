@@ -954,11 +954,6 @@ Total Steps part du total  = DIVIDE([Total Steps], CALCULATE([Total Steps],
 
 Voir [Les jetons](docs/articles/03-2-jetons.md#des-filtres-propres-à-chaque-icp).
 
-L'ancien réglage « Portée par ICP » a quitté l'interface, puisqu'un attribut fait
-le même travail. Un config qui porte encore un bloc `kpiTables` et des jetons
-`<<each …>>`, `<<allTables>>`, `<<removeFilters>>` ou `<<tables>>` **continue de
-générer les mêmes mesures** ; le bloc se modifie dans le JSON brut.
-
 ### indicateursXlsx — l'Excel des indicateurs, défini UNE fois
 
 `TD_Indicateurs.xlsx` décrit les ICP (libellé, direction, couleurs, portée,
@@ -2265,6 +2260,7 @@ de bas en haut, son « Terminé » au-dessus de sa bannière.
 | ce qu'on voit | pourquoi |
 |---|---|
 | `▶ 14:32:07  Propagation des attributs (aperçu)   ✔ terminé en 2,4 s` | l'**heure de début**, puis le **verdict et la durée écrits SUR la bannière** : l'issue d'un run se lit sans descendre, même quand sa sortie dépasse la hauteur de la colonne |
+| `Mesures  12 à créer · 3 à modifier · 0 à supprimer · 34 inchangées` | le **bilan** d'une génération, juste sous sa bannière : il reste visible quand le tiroir est fermé. S'y ajoutent, s'il y en a, les mesures ignorées et les orphelines gardées, puis une rangée pour les tables paramètre (`tab_model.bilan_generation`) |
 | un **trait** autour de chaque run | sépare les entrées ; les messages isolés (déplacements du wireframe, rechargements) restent groupés **sans** trait, sinon une rafale deviendrait une échelle |
 | `14:33:02  ↻ Tout rechargé …` | un message est horodaté ; ce qu'un clic écrit d'un coup (un rapport de suppression ChopChop) forme **une** entrée, lue dans l'ordre |
 | des **couleurs** par nature de ligne | le vocabulaire des moteurs : `⚠` jaune, `ERREUR` rouge, `+` vert, `~` bleu, `-` orange, `=`/`∅` grisés, `***` bleu, `---` sous-titre ; le texte courant est gris clair, pas blanc — ce sont les couleurs qui doivent sortir |
@@ -2684,16 +2680,13 @@ CF Δ 30d vit dans le dossier de Δ 30d), **dataCategory en dropdown**
     et une règle de thème plus précise reprend la main ;
 - **jetons surlignés à la frappe** : `{connus}` en bleu, `<<attributs>>`
   connus en vert, **inconnus en rouge souligné**. Sont connus les jetons du
-  générateur, ceux de l'ancien réglage `kpiTables` (`<<tables>>`, `<<allTables>>`,
-  `<<removeFilters>>`, et `{table}` **dans** un `<<each …>>`) et les
-  `<<labels>>` déclarés dans **⚙ Réglages → Excel des indicateurs**
+  générateur et les `<<labels>>` déclarés dans **⚙ Réglages → Excel des indicateurs**
   (Attributs codés en dur) —
   une déclaration fraîche compte tout de suite, sans enregistrer. Les
   constructeurs de table DAX `{ ad }` (avec espaces) ne sont pas des jetons ;
 - **lint** sous l'éditeur, fondé sur le **même** repérage que la couleur : ce
   qui est rouge est exactement ce qu'il signale — `{jeton}` inconnu, et
-  maintenant `<<attribut>>` non déclaré (la génération sauterait la mesure).
-  `{table}` dans un `<<each …>>` n'y est plus signalé à tort ;
+  maintenant `<<attribut>>` non déclaré (la génération sauterait la mesure) ;
 - **fenêtre des jetons** (bouton « Jetons disponibles… » sous le DAX, non
   modale) : on choisit un ICP ou une cible et une branche, et chaque jeton
   affiche sa valeur, tirée de la génération à blanc

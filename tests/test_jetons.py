@@ -8,7 +8,7 @@ Vérifie :
      ce que la génération écrirait, sans toucher au config ni au modèle ;
   2. les attributs proposés : les déclarés, plus direction ; une cellule vide
      n'a pas de valeur ; seules les vraies cibles sont listées ;
-  3. les filtres par KPI passent par un attribut ; un ancien kpiTables reste lu ;
+  3. les filtres par KPI passent par un attribut ; un ancien kpiTables est ignoré ;
   4. un attribut sert de nom de variable DAX, et une cellule peut porter du
      DAX, jetons compris ;
   5. renommer l'id d'une variation ne laisse pas deux mesures du même nom ;
@@ -171,7 +171,6 @@ a_dir = {a["jeton"]: a for a in gm.apercu_jetons(MODELE, sans_dir)["attributs"]}
 check("direction absente de l'Excel : proposée à créer", a_dir["<<direction>>"]["absente"])
 
 print("3. les filtres par KPI")
-check("sans kpiTables, pas de jetons de portée", ap["portee"] == [])
 cp = copy.deepcopy(conf)
 cp["variations"]["Part"] = {"namePattern": "{base} part", "formatString": "0.0 %",
                             "dax": "DIVIDE({baseRef}, CALCULATE({baseRef}, <<filtres>>))"}
@@ -183,12 +182,16 @@ check("<<filtres>> donne ses filtres à chaque KPI",
 check("KPI sans filtres : pas de mesure", "Body Fat % part" not in part)
 ancien = copy.deepcopy(conf)
 ancien["kpiTables"] = {"column": "tables"}
-ap2 = gm.apercu_jetons(MODELE, ancien, "PY")
-p2 = {(b["nom"], b["branche"]): b["valeurs"] for b in ap2["bases"]}
-check("un ancien kpiTables reste lu : <<allTables>>",
-      p2[("Total Steps", "")]["<<allTables>>"] == "ALL('steps'), ALL('dim_Date')")
-check("… et <<each …>>", p2[("Total Steps", "")]["<<each ALLSELECTED({table})>>"]
-      == "ALLSELECTED('steps'), ALLSELECTED('dim_Date')")
+ancien["variations"]["Vieux"] = {"namePattern": "{base} vieux",
+                                 "dax": "CALCULATE({baseRef}, <<allTables>>)"}
+dit: list = []
+vieux = {n["name"] for n in gm.generate(MODELE, ancien, dry_run=True, remove_orphans=False,
+                                        log=dit.append)["arbre"]}
+check("un ancien kpiTables est ignoré, sans avertissement",
+      not any("ortée" in x for x in dit))
+check("… ses jetons ne sont plus remplacés : pas de mesure, et le journal le dit",
+      not any(n.endswith(" vieux") for n in vieux)
+      and any("<<allTables>> sans valeur" in x for x in dit))
 
 print("4. un attribut dans le DAX")
 c2 = copy.deepcopy(conf)
@@ -271,9 +274,8 @@ check("la portée n'a plus de réglage", not hasattr(ct, "g_kpitables_col"))
 ct._config["kpiTables"] = {"column": "tables"}
 ct._load_global()
 ct._commit_global()
-check("… mais un kpiTables existant survit à un passage dans les Réglages",
-      ct._config.get("kpiTables") == {"column": "tables"})
-ct._config.pop("kpiTables", None)
+check("… et un kpiTables resté dans un config s'en va avec les Réglages",
+      "kpiTables" not in ct._config)
 ct._set_dirty(False)
 
 print("7. les attributs se modifient dans la fenêtre")

@@ -100,60 +100,19 @@ PLACEHOLDER_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
 # C'est la partie qu'on vient vérifier : elle doit sauter aux yeux.
 COULEURS_APERCU = {"etiquette": TEXT_MUTED, "racine": TEXT_DIM,
                    "branche": BLUE, "variation": ACCENT}
+CHEVRON_RE = re.compile(r"<<(.*?)>>")
 JETON_NOM = re.compile(r"\{(base|kpi|variation|branch)\}")
 
-# jetons <<…>> INTÉGRÉS : ceux de l'ancien réglage kpiTables. Tirés du
-# moteur lui-même, pour ne pas diverger de ce qu'il sait remplacer.
-JETONS_PORTEE = frozenset(gm.kpi_table_tokens(["t"]))
-EACH_DEBUT = re.compile(r"<<each\s")
+def reperer_jetons(texte: str, accolades, chevrons):
+    """Les jetons d'un texte DAX : [(début, fin, genre, connu)].
 
-
-def reperer_jetons(texte: str, accolades, chevrons, dans_each=False):
-    """Les jetons d'un texte DAX : ([(début, fin, genre, connu)], état).
-
-    genre : « accolade » ({base}), « chevron » (<<label>>, un attribut codé
-    en dur ou un jeton de portée), « each » (les bornes de <<each … >>).
-    `état` dit si le texte s'arrête DANS un <<each … >> — il peut courir
-    sur plusieurs lignes, et le surligneur travaille ligne par ligne.
-
-    Dans un <<each … >>, {table} est connu : c'est le jeton que le moteur
-    y remplace, table par table (cf. generate_measures.expand_each).
-    « { ad } » avec espaces reste un constructeur de table DAX : ignoré."""
-    spans, zones = [], []
-    pos, n = 0, len(texte)
-    if dans_each:                    # suite d'un <<each ouvert plus haut
-        f = texte.find(">>")
-        if f < 0:
-            zones.append((0, n))
-            pos = n
-        else:
-            zones.append((0, f))
-            spans.append((f, f + 2, "each", True))
-            pos, dans_each = f + 2, False
-    while pos < n:
-        d = texte.find("<<", pos)
-        if d < 0:
-            break
-        m = EACH_DEBUT.match(texte, d)
-        f = texte.find(">>", d + 2)
-        if m:
-            spans.append((d, m.end(), "each", True))
-            if f < 0:
-                zones.append((m.end(), n))
-                dans_each = True
-                break
-            zones.append((m.end(), f))
-            spans.append((f, f + 2, "each", True))
-        else:
-            if f < 0:
-                break                # « << » sans fermeture : pas un jeton
-            spans.append((d, f + 2, "chevron", texte[d + 2:f] in chevrons))
-        pos = f + 2
-    for m in PLACEHOLDER_RE.finditer(texte):
-        dedans = any(a <= m.start() < b for a, b in zones)
-        connu = m.group(1) in accolades or (dedans and m.group(1) == "table")
-        spans.append((m.start(), m.end(), "accolade", connu))
-    return spans, dans_each
+    genre : « accolade » ({base}) ou « chevron » (<<label>>, un attribut codé
+    en dur). « { ad } » avec espaces est un constructeur de table DAX : ignoré."""
+    spans = [(m.start(), m.end(), "chevron", m.group(1) in chevrons)
+             for m in CHEVRON_RE.finditer(texte)]
+    spans += [(m.start(), m.end(), "accolade", m.group(1) in accolades)
+              for m in PLACEHOLDER_RE.finditer(texte)]
+    return spans
 
 
 def segments_nom(motif: str, base: list, valeurs: dict, style: str) -> list:
@@ -284,11 +243,10 @@ class SurligneurJetons(QSyntaxHighlighter):
     def __init__(self, document):
         super().__init__(document)
         self.accolades = frozenset(KNOWN_PLACEHOLDERS)
-        self.chevrons = frozenset(JETONS_PORTEE)
+        self.chevrons = frozenset()
         self._formats = {}
         for cle, couleur in ((("accolade", True), BLUE),
-                             (("chevron", True), ACCENT),
-                             (("each", True), ACCENT)):
+                             (("chevron", True), ACCENT)):
             f = QTextCharFormat()
             f.setForeground(QColor(couleur))
             f.setFontWeight(QFont.Bold)
@@ -298,24 +256,21 @@ class SurligneurJetons(QSyntaxHighlighter):
         inconnu.setFontWeight(QFont.Bold)
         inconnu.setUnderlineStyle(QTextCharFormat.SpellCheckUnderline)
         inconnu.setUnderlineColor(QColor(RED))
-        for genre in ("accolade", "chevron", "each"):
+        for genre in ("accolade", "chevron"):
             self._formats[(genre, False)] = inconnu
 
     def definir_chevrons(self, labels) -> None:
-        """Les <<labels>> connus : ceux de la portée + ceux déclarés dans
-        « Attributs codés en dur ». Ne recolore que s'ils ont changé."""
-        nouveaux = frozenset(JETONS_PORTEE) | frozenset(labels)
+        """Les <<labels>> connus : ceux déclarés dans « Attributs codés en
+        dur ». Ne recolore que s'ils ont changé."""
+        nouveaux = frozenset(labels)
         if nouveaux != self.chevrons:
             self.chevrons = nouveaux
             self.rehighlight()
 
     def highlightBlock(self, texte):
-        spans, dans_each = reperer_jetons(
-            texte, self.accolades, self.chevrons,
-            self.previousBlockState() == 1)
-        for d, f, genre, connu in spans:
+        for d, f, genre, connu in reperer_jetons(
+                texte, self.accolades, self.chevrons):
             self.setFormat(d, f - d, self._formats[(genre, connu)])
-        self.setCurrentBlockState(1 if dans_each else 0)
 
 
 class DaxEdit(QPlainTextEdit):
@@ -2123,10 +2078,11 @@ class ConfigTab(QWidget):
             self._config.pop("indicateursXlsx", None)
         # les anciennes surcharges locales ne sont plus écrites
         for bloc, cle in (("hardcodedAttributes", "xlsx"),
-                          ("hardcodedAttributes", "keyColumn"),
-                          ("kpiTables", "xlsx"), ("kpiTables", "keyColumn")):
+                          ("hardcodedAttributes", "keyColumn")):
             if isinstance(self._config.get(bloc), dict):
                 self._config[bloc].pop(cle, None)
+        # l'ancienne « Portée par ICP » : plus lue, donc plus gardée
+        self._config.pop("kpiTables", None)
         s["overwriteExisting"] = self.g_overwrite.isChecked()
         s["removeOrphans"] = self.g_removeOrphans.isChecked()
         s["dryRun"] = self.g_dryRun.isChecked()
@@ -2770,15 +2726,15 @@ class ConfigTab(QWidget):
                  self.ed_desc.text(), self.ed_dax.toPlainText()]
         # le MÊME repérage que la coloration : ce qui est rouge dans
         # l'éditeur est exactement ce que cette ligne signale
-        chevrons = set(JETONS_PORTEE) | self._chevrons_connus()
+        chevrons = self._chevrons_connus()
         # recolorer touche le document : ce n'est pas une modification
         self.ed_dax.blockSignals(True)
-        self.surligneur.definir_chevrons(self._chevrons_connus())
+        self.surligneur.definir_chevrons(chevrons)
         self.ed_dax.blockSignals(False)
         inconnus_acc, inconnus_chev = set(), set()
         for t in texts:
             for d, f, genre, connu in reperer_jetons(
-                    t, KNOWN_PLACEHOLDERS, chevrons)[0]:
+                    t, KNOWN_PLACEHOLDERS, chevrons):
                 if not connu and genre == "accolade":
                     inconnus_acc.add(t[d:f])
                 elif not connu and genre == "chevron":

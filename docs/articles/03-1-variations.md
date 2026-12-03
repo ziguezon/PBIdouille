@@ -75,7 +75,8 @@ et l'aperçu suit la saisie.
    pas le formulaire).
 2. Si Power BI Desktop est ouvert, y **enregistrer** son travail. Il peut rester ouvert.
 3. Dans le panneau **Génération des mesures**, garder **Aperçu (dry-run)** coché et
-   cliquer **Générer les mesures** : le journal liste ce qui serait créé ou modifié.
+   cliquer **Générer les mesures** : le journal compte les mesures à créer, à modifier, à
+   supprimer et inchangées. Cliquer sur la ligne du lancement pour en voir le détail.
 4. Décocher **Aperçu (dry-run)** et relancer. Le modèle est sauvegardé avant l'écriture.
 5. Fermer Desktop **sans enregistrer**, puis rouvrir le `.pbip`. Desktop ne relit les
    fichiers qu'à l'ouverture, et enregistrer à ce moment effacerait les mesures générées.

@@ -903,33 +903,23 @@ print("12. les jetons du DAX : connus en couleur, inconnus en rouge")
 K = tc.KNOWN_PLACEHOLDERS
 
 
-def jetons(texte, declares=(), dans_each=False):
-    spans, etat = tc.reperer_jetons(texte, K,
-                                    set(tc.JETONS_PORTEE) | set(declares),
-                                    dans_each)
-    return [(texte[d:f], g, c) for d, f, g, c in sorted(spans)], etat
+def jetons(texte, declares=()):
+    return [(texte[d:f], g, c)
+            for d, f, g, c in sorted(tc.reperer_jetons(texte, K, set(declares)))]
 
 
 check("{connu} / {faute de frappe}",
-      jetons("({baseRef}, {dat})")[0]
+      jetons("({baseRef}, {dat})")
       == [("{baseRef}", "accolade", True), ("{dat}", "accolade", False)])
-check("les jetons de portee sont connus d'office (<<allTables>>…)",
-      jetons("<<allTables>>")[0] == [("<<allTables>>", "chevron", True)])
 check("un <<attribut>> n'est connu que DECLARE (attributs codes en dur)",
-      jetons("<<tolerance>>")[0][0][2] is False
-      and jetons("<<tolerance>>", {"tolerance"})[0][0][2] is True)
-check("{table} est connu DANS <<each …>>, et seulement la",
-      ("{table}", "accolade", True) in
-      jetons("<<each ALLSELECTED({table})>>")[0]
-      and jetons("RETURN {table}")[0] == [("{table}", "accolade", False)])
+      jetons("<<tolerance>>")[0][2] is False
+      and jetons("<<tolerance>>", {"tolerance"})[0][2] is True)
+check("les jetons de l'ancienne portee sont inconnus, donc en rouge",
+      jetons("<<allTables>>")[0][2] is False
+      and not any(c for _t, _g, c in jetons("<<each ALL({table})>>")))
 check("un constructeur de table « { 1, 2 } » n'est pas un jeton",
-      jetons("VAR t = { 1, 2 }")[0] == [])
-ouvert = jetons("CALCULATE(<<each ALL(")
-suite = jetons("\t{table})>>)", dans_each=True)
-check("un <<each ouvert se poursuit a la ligne suivante",
-      ouvert[1] is True and suite[1] is False
-      and ("{table}", "accolade", True) in suite[0]
-      and (">>", "each", True) in suite[0])
+      jetons("VAR t = { 1, 2 }") == [])
+check("un << sans fermeture n'est pas un jeton", jetons("a << b") == [])
 
 print("   dans l'editeur, a la frappe")
 ct = fen.tab_config
@@ -969,8 +959,8 @@ check("declarer l'attribut le fait passer au vert, sans enregistrer",
 
 ct.ed_dax.setPlainText("CALCULATE({baseRef}, <<each ALLSELECTED({table})>>)")
 app.processEvents()
-check("{table} dans <<each …>> n'est plus signale a tort",
-      ct.lbl_lint.text() == "")
+check("<<each …>> de l'ancienne portee est signale",
+      "<<each ALLSELECTED({table})>>" in ct.lbl_lint.text())
 ct._config.pop("hardcodedAttributes", None)
 
 # ===================================================================== 13
@@ -1393,6 +1383,77 @@ echec = j.vue.document().begin()
 check("un ECHEC reste ouvert, meme bavard : il faut le lire",
       not j.est_replie(echec) and echec.next().isVisible())
 j.hide()
+
+print("17. le bilan d'une generation se lit tiroir ferme")
+import tabs.tab_model as tm                                       # noqa: E402
+stats = {"dry_run": True, "created": ["a", "b"], "updated": ["c"], "removed": [],
+         "unchanged": ["d"] * 5, "skipped": [], "orphans": ["o"],
+         "parametres": [{"etat": "nouvelle"}, {"etat": "inchangée"}, {"etat": "vide"}]}
+b = tm.bilan_generation(stats)
+check("un apercu dit ce qui EST A faire, zero compris",
+      [x for x, _c in b[0][1]] == ["2 à créer", "1 à modifier", "0 à supprimer",
+                                   "5 inchangées", "1 orpheline gardée"])
+check("… les tables parametre ont leur rangee",
+      b[1][0] == "Paramètres"
+      and [x for x, _c in b[1][1]] == ["1 à créer", "1 inchangée", "1 ignorée"])
+check("une ecriture dit ce qui A ETE fait, au bon nombre",
+      [x for x, _c in tm.bilan_generation(dict(stats, dry_run=False))[0][1]][:3]
+      == ["2 créées", "1 modifiée", "0 supprimée"])
+check("un echec n'a pas de bilan", tm.bilan_generation(None) == [])
+
+j = jm.Journal()
+j.resize(440, 500)
+j.show()
+app.processEvents()
+j.lancement("plus ancien")
+j.ligne("vieux")
+j.fin()
+tour()
+j.lancement("Génération des mesures", apercu=True)
+for i in range(12):
+    j.ligne(f"  + mesure {i}")
+j.fin(bilan=b)
+tour()
+ban = j.vue.document().begin()
+bil = ban.next()
+check("le bilan suit la banniere, et reste visible tiroir ferme",
+      j.est_replie(ban) and bil.isVisible() and bil.next().isVisible()
+      and "2 à créer" in bil.text().replace("\u00a0", " "))
+check("… le detail, lui, est cache, et compte sans le bilan",
+      len(j._details(ban)) == 12 and "12 lignes" in ban.text()
+      and not any(x.isVisible() for x in j._details(ban)))
+check("… l'ancien run n'est pas touche", "vieux" in j.texte()
+      and not j.est_replie(banniere_de("plus ancien")))
+clic(bil)
+check("un clic sur le bilan ouvre le tiroir",
+      not j.est_replie(ban) and all(x.isVisible() for x in j._details(ban)))
+clic(ban)
+check("… et la banniere le referme, bilan toujours visible",
+      j.est_replie(ban) and bil.isVisible())
+j.hide()
+
+print("   de bout en bout : le bouton Generer pose le bilan")
+import time                                                       # noqa: E402
+mt = tm.ModelTab()
+
+
+class _Proj:
+    model_dir = fen.project.model_dir
+    config_json = fen.project.config_json
+
+
+mt.project = _Proj()
+mt.chk_dry.setChecked(True)
+mt._run()
+fin_t = time.time() + 60
+while mt._runner is not None and time.time() < fin_t:
+    app.processEvents()
+    time.sleep(0.01)
+bil = mt.journal.vue.document().begin().next()
+check("le bilan du vrai moteur est sous la banniere",
+      bil.blockFormat().property(jm.ROLE) == "bilan"
+      and f"{len(mt._stats['unchanged'])}" in bil.text() and "à créer" in
+      bil.text().replace("\u00a0", " "))
 
 fen.close()
 prj.reglages().clear()

@@ -342,7 +342,6 @@ check("… None quand l'Excel n'a pas la colonne, ou n'existe pas",
 conf7b = json.loads(json.dumps(conf))
 conf7b["indicateursXlsx"] = dict(conf7b.get("indicateursXlsx") or {}, path=str(xlsx))
 conf7b.pop("hardcodedAttributes", None)
-conf7b.pop("kpiTables", None)
 st, _j = generer(conf7b, dry_run=True)
 check("la relation n'est pas créée, et le journal nomme le doublon",
       any("doublons" in s and "weight" in s for s in st["fp_statuses"])
