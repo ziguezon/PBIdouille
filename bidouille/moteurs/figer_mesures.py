@@ -135,6 +135,82 @@ def inventaire(report_dir) -> list:
     return out
 
 
+# ---- la CARTE : ce qu'on veut figer ---------------------------------------------
+#
+# figer.json, à côté des .pbip, partagé par les versions d'un même rapport
+# (comme propagation.json, mais à part : la grille des sources réécrit le sien
+# en entier).
+#
+#   {"version": 1,
+#    "pages":   {"<page>":          {"nom": "Sommaire", "figer": true}},
+#    "visuels": {"<page>/<visuel>": {"nom": "…",        "figer": false}}}
+#
+# Le visuel l'emporte sur sa page. Une page cochée couvre donc aussi les
+# visuels qu'on y ajoutera. Les noms ne servent qu'à relire le fichier.
+
+CARTE_FICHIER = "figer.json"
+
+
+class CarteIllisible(Exception):
+    """figer.json existe mais ne se lit pas : ne pas l'écraser."""
+
+
+def carte_path(report_dir) -> Path:
+    return Path(report_dir).parent / CARTE_FICHIER
+
+
+def lire_carte(report_dir) -> dict:
+    """La carte du dossier ; vide si le fichier n'existe pas. Lève
+    CarteIllisible s'il est abîmé."""
+    vide = {"version": 1, "pages": {}, "visuels": {}}
+    chemin = carte_path(report_dir)
+    if not chemin.exists():
+        return vide
+    try:
+        d = json.loads(chemin.read_text(encoding="utf-8-sig"))
+        blocs = {k: d.get(k, {}) for k in ("pages", "visuels")}
+        if not all(isinstance(x, dict) and isinstance(x.get("figer"), bool)
+                   for b in blocs.values() for x in b.values()):
+            raise ValueError("contenu inattendu")
+    except (OSError, ValueError, AttributeError) as e:
+        raise CarteIllisible(f"{CARTE_FICHIER} ne se lit pas ({e})") from e
+    return {**vide, **blocs}
+
+
+def ecrire_carte(report_dir, carte) -> None:
+    carte_path(report_dir).write_text(
+        json.dumps(carte, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def dans_carte(carte, cle) -> bool:
+    """Ce visuel (« page/visuel ») est-il à figer ?"""
+    regle = carte["visuels"].get(cle) or carte["pages"].get(cle.partition("/")[0])
+    return bool(regle and regle["figer"])
+
+
+def noter_carte(carte, page, nom_page, coches) -> None:
+    """Met à jour la carte d'une page d'après ses cases :
+    coches = {« page/visuel »: (nom, coché ?)}.
+
+    Tout est coché : la page entière, visuels à venir compris. Rien : la page
+    sort de la carte. Entre les deux, la page garde sa règle et seuls les
+    visuels qui s'en écartent sont notés. Un visuel absent de CE rapport
+    (une autre version du même dossier) n'est pas touché."""
+    etats = [oui for _nom, oui in coches.values()]
+    if not etats:
+        return
+    if all(etats):
+        carte["pages"][page] = {"nom": nom_page, "figer": True}
+    elif not any(etats):
+        carte["pages"].pop(page, None)
+    defaut = bool((carte["pages"].get(page) or {}).get("figer"))
+    for cle, (nom, oui) in coches.items():
+        if oui == defaut:
+            carte["visuels"].pop(cle, None)
+        else:
+            carte["visuels"][cle] = {"nom": nom, "figer": oui}
+
+
 # ---- ce que le modèle sait -----------------------------------------------------
 
 COLONNE_SOURCE = re.compile(

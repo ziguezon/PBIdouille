@@ -9,7 +9,8 @@ Un petit rapport est fabriqué de toutes pièces dans un dossier jetable :
   2. revenir : le visuel est identique à celui d'avant ;
   3. ce qui a été fait à la main entre les deux est gardé ;
   4. ce qui est refusé (rien n'est écrit) et ce qui est signalé ;
-  5. l'onglet Rapport : pages et visuels cochés, rien sans case cochée.
+  5. l'onglet Rapport : pages et visuels cochés, rien sans case cochée ;
+  6. la carte (figer.json) : les cases gardées d'une fois à l'autre.
 """
 
 from __future__ import annotations
@@ -284,7 +285,8 @@ a = t.arbre_figer
 check("une ligne par page, un visuel par ligne, avec son état",
       [a.topLevelItem(i).text(0) for i in range(a.topLevelItemCount())]
       == ["Page p1", "Page p2"]
-      and {a.topLevelItem(0).child(k).text(1) for k in range(2)} == {"figé", "paramètre"})
+      and {a.topLevelItem(0).child(k).text(1) for k in range(2)}
+      == {"figé, décoché", "paramètre"})
 partis: list = []
 t._enqueue = partis.append
 t._run_figer(fm.figer)
@@ -298,6 +300,83 @@ check("… et ce sont eux qui partent, en aperçu par défaut",
       and partis[0][0][1]["dry_run"] is True)
 t._remplir_figer()
 check("rafraîchir garde les cases", sorted(t._coches_figer()) == ["p1/carte", "p1/ligne"])
+
+print("6. la carte")
+CARTE = fm.carte_path(REP)
+
+
+def cases():
+    """Les cases telles qu'un NOUVEL onglet les relit du disque."""
+    n = tr.ReportTab()
+    n.project = Proj()
+    n._remplir_figer()
+    return sorted(n._coches_figer())
+
+
+def fils(i):
+    h = a.topLevelItem(i)
+    return {h.child(k).data(0, Qt.UserRole): h.child(k) for k in range(h.childCount())}
+
+
+app.processEvents()
+check("une page cochée est gardée telle quelle, avec son nom",
+      json.loads(CARTE.read_text(encoding="utf-8"))
+      == {"version": 1, "pages": {"p1": {"nom": "Page p1", "figer": True}}, "visuels": {}})
+check("… et revient dans un autre onglet", cases() == ["p1/carte", "p1/ligne"])
+check("l'état dit ce qui reste à faire", fils(0)["p1/ligne"].text(1) == "paramètre, à figer"
+      and fils(0)["p1/carte"].text(1) == "figé")
+neuf = VISUELS[("p1", "ligne")]
+(REP / "definition/pages/p1/visuals/neuf").mkdir()
+ecrire("p1", "neuf", neuf)
+check("un visuel ajouté sur la page cochée l'est aussi", "p1/neuf" in cases())
+fils(0)["p1/carte"].setCheckState(0, Qt.Unchecked)
+app.processEvents()
+d = json.loads(CARTE.read_text(encoding="utf-8"))
+check("toute la page SAUF un visuel", d["pages"]["p1"]["figer"] is True
+      and list(d["visuels"]) == ["p1/carte"] and d["visuels"]["p1/carte"]["figer"] is False
+      and cases() == ["p1/ligne", "p1/neuf"])
+d["visuels"]["p1/ailleurs"] = {"nom": "autre version", "figer": True}
+fm.ecrire_carte(REP, d)
+t._remplir_figer()
+a.topLevelItem(0).setCheckState(0, Qt.Unchecked)
+app.processEvents()
+d = json.loads(CARTE.read_text(encoding="utf-8"))
+check("décocher la page l'enlève, sans toucher aux visuels d'une autre version",
+      d["pages"] == {} and list(d["visuels"]) == ["p1/ailleurs"] and cases() == [])
+fils(0)["p1/ligne"].setCheckState(0, Qt.Checked)
+app.processEvents()
+check("un seul visuel coché : lui seul, pas les suivants",
+      cases() == ["p1/ligne"]
+      and not json.loads(CARTE.read_text(encoding="utf-8"))["pages"])
+avant = CARTE.stat().st_mtime_ns
+t._sauver_carte()
+check("rien de changé : rien d'écrit", CARTE.stat().st_mtime_ns == avant)
+partis.clear()
+a.clearSelection()
+a.topLevelItem(0).setSelected(True)
+t._run_figer(fm.defiger, t._choisis_figer())
+check("le clic droit vise les lignes choisies, la carte ne bouge pas",
+      set(partis[0][0][1]["portee"]) == {"p1/carte", "p1/ligne", "p1/neuf"}
+      and cases() == ["p1/ligne"])
+fils(0)["p1/neuf"].setCheckState(0, Qt.Checked)     # pas encore enregistré
+t._remplir_figer()
+check("recharger aussitôt ne perd pas une case", cases() == ["p1/ligne", "p1/neuf"])
+fm.ecrire_carte(REP, {"version": 1, "pages": {}, "visuels": {
+    k: {"nom": "", "figer": True} for k in ("p1/carte", "p1/ligne", "p1/neuf")}})
+t._remplir_figer()
+fils(1)["p2/matrice"].setCheckState(0, Qt.Checked)
+app.processEvents()
+d = json.loads(CARTE.read_text(encoding="utf-8"))
+check("cocher sur une page ne change pas la règle des autres",
+      list(d["pages"]) == ["p2"] and len(d["visuels"]) == 3)
+for abime in ("{ pas du json", "[]", '{"pages": {"p1": true}}'):
+    CARTE.write_text(abime, encoding="utf-8")
+    t._remplir_figer()
+    fils(0)["p1/carte"].setCheckState(0, Qt.Checked)
+    app.processEvents()
+    check(f"fichier abîmé ({abime}) : jamais écrasé, et le journal le dit",
+          CARTE.read_text(encoding="utf-8") == abime and "ne se lit pas" in t.journal.texte())
+check("… les cases à l'écran restent", "p1/ligne" in t._coches_figer())
 
 TMP.cleanup()
 print("\n" + ("TOUT OK" if _ok else "*** DES ECHECS ***"))

@@ -11,6 +11,7 @@ from pathlib import Path
 
 from qtpy.QtCore import Qt, QTimer, Signal
 from qtpy.QtWidgets import (
+    QAbstractItemView,
     QCheckBox,
     QComboBox,
     QFileDialog,
@@ -21,6 +22,7 @@ from qtpy.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QMessageBox,
     QPushButton,
     QTreeWidget,
@@ -173,15 +175,31 @@ class ReportTab(QWidget):
         box = QGroupBox("Figer les mesures des visuels")
         v = QVBoxLayout(box)
         note = QLabel("Remplace un paramètre de champ par ses vraies mesures. Un clic "
-                      "dans le visuel ne change alors plus l'ICP des autres.")
+                      "dans le visuel ne change alors plus l'ICP des autres. "
+                      "Les cases cochées sont gardées dans figer.json.")
         note.setWordWrap(True)
         note.setStyleSheet(f"color:{TEXT_DIM};")
         v.addWidget(note)
         # cocher une page coche ses visuels
         self.arbre_figer = QTreeWidget()
+        self.arbre_figer.setToolTip(
+            "Cocher : ce que « Figer les mesures » fige à chaque fois.\n"
+            "Une page cochée couvre aussi les visuels qu'on y ajoutera.\n"
+            "Clic droit sur des lignes : agir sur elles sans changer les cases.")
+        self.arbre_figer.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.arbre_figer.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.arbre_figer.customContextMenuRequested.connect(self._menu_figer)
+        self.arbre_figer.itemChanged.connect(self._on_case_figer)
+        # cocher une page change plusieurs cases : un seul enregistrement, et
+        # seulement pour les pages touchées
+        self._pages_touchees = set()
+        self._carte_en_attente = QTimer(self)
+        self._carte_en_attente.setSingleShot(True)
+        self._carte_en_attente.setInterval(0)
+        self._carte_en_attente.timeout.connect(self._sauver_carte)
         self.arbre_figer.setHeaderLabels(["Page / visuel", "État", "Paramètre"])
         self.arbre_figer.setColumnWidth(0, 300)
-        self.arbre_figer.setColumnWidth(1, 110)
+        self.arbre_figer.setColumnWidth(1, 150)
         self.arbre_figer.setMinimumHeight(110)
         self.arbre_figer.setMaximumHeight(190)
         v.addWidget(self.arbre_figer)
@@ -208,11 +226,25 @@ class ReportTab(QWidget):
 
     def _remplir_figer(self):
         """Les visuels à paramètre de mesures et les visuels figés, par page.
-        Les cases cochées le restent."""
+        Les cases viennent de la carte (figer.json)."""
+        self._sauver_carte_si_besoin()
+        self.arbre_figer.blockSignals(True)
+        try:
+            self._remplir_figer_cases()
+        finally:
+            self.arbre_figer.blockSignals(False)
+
+    def _remplir_figer_cases(self):
         avant = set(self._coches_figer())
         self.arbre_figer.clear()
         if not (self.project and self.project.valid):
             return
+        try:
+            carte = figer_mesures.lire_carte(self.project.report_dir)
+        except figer_mesures.CarteIllisible as e:
+            carte = None            # les cases restent, rien ne sera écrit
+            self.journal.info(f"⚠ {e}. Les cases ne seront pas gardées tant que le "
+                              "fichier n'est pas corrigé ou supprimé.")
         par_page: dict = {}
         for x in figer_mesures.inventaire(self.project.report_dir):
             par_page.setdefault(x["page"], []).append(x)
@@ -224,29 +256,109 @@ class ReportTab(QWidget):
             if pg["id"] not in par_page:
                 continue
             haut = QTreeWidgetItem([pg["display"]])
+            haut.setData(0, Qt.UserRole, pg["id"])
             haut.setFlags(haut.flags() | Qt.ItemIsUserCheckable | AUTO_COCHE)
             self.arbre_figer.addTopLevelItem(haut)
             for x in par_page[pg["id"]]:
-                it = QTreeWidgetItem([x["nom"], self.ETATS_FIGER[x["etat"]],
-                                      ", ".join(x["tables"])])
+                coche = (figer_mesures.dans_carte(carte, x["cle"]) if carte
+                         else x["cle"] in avant)
+                it = QTreeWidgetItem([x["nom"], "", ", ".join(x["tables"])])
                 it.setData(0, Qt.UserRole, x["cle"])
+                it.setData(1, Qt.UserRole, x["etat"])
                 it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
-                it.setCheckState(0, Qt.Checked if x["cle"] in avant else Qt.Unchecked)
+                it.setCheckState(0, Qt.Checked if coche else Qt.Unchecked)
                 it.setToolTip(0, f"{len(x['mesures'])} mesure(s) :\n"
                               + "\n".join(x["mesures"]))
                 haut.addChild(it)
+                self._dire_etat_figer(it)
             haut.setExpanded(True)
 
-    def _coches_figer(self) -> list:
-        out = []
-        for i in range(self.arbre_figer.topLevelItemCount()):
-            haut = self.arbre_figer.topLevelItem(i)
-            out += [haut.child(k).data(0, Qt.UserRole) for k in range(haut.childCount())
-                    if haut.child(k).checkState(0) == Qt.Checked]
-        return out
+    def _dire_etat_figer(self, it):
+        """L'état du visuel, et ce qu'il lui manque pour suivre sa case."""
+        etat, coche = it.data(1, Qt.UserRole), it.checkState(0) == Qt.Checked
+        texte = self.ETATS_FIGER[etat]
+        if coche and etat != figer_mesures.FIGE:
+            texte += ", à figer"
+        elif not coche and etat != figer_mesures.PARAMETRE:
+            texte += ", décoché"
+        it.setText(1, texte)
 
-    def _run_figer(self, func):
-        cles = self._coches_figer()
+    def _lignes_figer(self) -> list:
+        """[(page, visuels)] de la liste."""
+        hauts = [self.arbre_figer.topLevelItem(i)
+                 for i in range(self.arbre_figer.topLevelItemCount())]
+        return [(h, [h.child(k) for k in range(h.childCount())]) for h in hauts]
+
+    def _coches_figer(self) -> list:
+        return [it.data(0, Qt.UserRole) for _h, enfants in self._lignes_figer()
+                for it in enfants if it.checkState(0) == Qt.Checked]
+
+    def _on_case_figer(self, item, colonne):
+        if colonne == 0:
+            self._pages_touchees.add((item.parent() or item).data(0, Qt.UserRole))
+            self._carte_en_attente.start()
+
+    def _sauver_carte_si_besoin(self):
+        if self._carte_en_attente.isActive():
+            self._carte_en_attente.stop()
+            self._sauver_carte()
+
+    def _sauver_carte(self):
+        """Écrit dans figer.json les cases des pages touchées, si elles y
+        changent quelque chose."""
+        touchees, self._pages_touchees = self._pages_touchees, set()
+        if not self.project:
+            return
+        rep = self.project.report_dir
+        self.arbre_figer.blockSignals(True)
+        for _h, enfants in self._lignes_figer():
+            for it in enfants:
+                self._dire_etat_figer(it)
+        self.arbre_figer.blockSignals(False)
+        self.arbre_figer.viewport().update()
+        try:
+            carte = figer_mesures.lire_carte(rep)     # relue : partagée
+            avant = json.dumps(carte)
+            for haut, enfants in self._lignes_figer():
+                if haut.data(0, Qt.UserRole) not in touchees:
+                    continue
+                figer_mesures.noter_carte(
+                    carte, haut.data(0, Qt.UserRole), haut.text(0),
+                    {it.data(0, Qt.UserRole): (it.text(0), it.checkState(0) == Qt.Checked)
+                     for it in enfants})
+            if json.dumps(carte) != avant:
+                figer_mesures.ecrire_carte(rep, carte)
+        except (figer_mesures.CarteIllisible, OSError) as e:
+            self.journal.info(f"⚠ Cases non gardées : {e}.")
+
+    def _menu_figer(self, pos):
+        """Clic droit : agir sur les lignes choisies, sans toucher à la carte."""
+        cles = self._choisis_figer()
+        if not cles or self._runner is not None:
+            return
+        menu = QMenu(self)
+        a_figer = menu.addAction(f"Figer {len(cles)} visuel(s)")
+        a_revenir = menu.addAction(f"Revenir au paramètre, {len(cles)} visuel(s)")
+        point = self.arbre_figer.viewport().mapToGlobal(pos)
+        choix = menu.exec_(point) if hasattr(menu, "exec_") else menu.exec(point)
+        if choix is a_figer:
+            self._run_figer(figer_mesures.figer, cles)
+        elif choix is a_revenir:
+            self._run_figer(figer_mesures.defiger, cles)
+
+    def _choisis_figer(self) -> list:
+        """Les visuels des lignes en surbrillance ; une page vaut ses visuels."""
+        cles = []
+        for it in self.arbre_figer.selectedItems():
+            if it.parent() is None:
+                cles += [it.child(k).data(0, Qt.UserRole) for k in range(it.childCount())]
+            else:
+                cles.append(it.data(0, Qt.UserRole))
+        return list(dict.fromkeys(cles))
+
+    def _run_figer(self, func, cles=None):
+        self._sauver_carte_si_besoin()
+        cles = self._coches_figer() if cles is None else cles
         if not cles:
             # une portée vide vaudrait TOUT le rapport : on ne la lance jamais
             self.journal.info("⚠ Aucun visuel coché : cocher une page ou des visuels.")
@@ -476,13 +588,14 @@ class ReportTab(QWidget):
 
     def set_project(self, project):
         """Repeuple l'onglet pour un nouveau projet (appelé par app.py)."""
+        self._sauver_carte_si_besoin()        # les cases de l'ANCIEN projet
         self.project = project
         self._refresh_td_label()
 
         self._kpis = self._lire_kpis()
         self._fill_checklist(self.lst_branches, model_reader.branches(project), checked=True)
         self._remplir_pages(garder=False)     # un autre projet : tout le rapport
-        self.arbre_figer.clear()              # … et aucune case cochée d'avance
+        self.arbre_figer.clear()              # … et aucune case de l'ancien
         self._remplir_figer()
         # un ancien fichier <rapport>.propagation.json SEUL dans le dossier
         # devient propagation.json, partagé par toutes les versions du rapport

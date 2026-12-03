@@ -195,6 +195,7 @@ doublon. Tout ce qui est réécrit est d'abord sauvegardé.
 Côté projet, à côté du `.pbip` : `measures_config.json` (variations,
 branches, paramètres de champ, réglages), `TD_Indicateurs.xlsx` (l'Excel des
 indicateurs), `propagation.json` (la grille des sources du formatage),
+`figer.json` (les visuels à figer),
 `_backupsPBIdouille\` (les sauvegardes). La bibliothèque de variations
 (`catalogue_variations.json`) est globale, partagée entre rapports.
 
@@ -1725,6 +1726,10 @@ enregistrées). `defiger` remet le tout.
   un signet qui cite le visuel.
 
 Dans l'onglet Rapport, cocher des pages ou des visuels. Sans case cochée, rien ne part.
+Les cases sont la **carte** : `figer.json`, à côté des `.pbip`, partagé par les versions
+d'un rapport. Le visuel l'emporte sur sa page, et une page cochée couvre les visuels à
+venir. Un clic droit agit sur des lignes sans changer la carte. Un `figer.json` illisible
+n'est jamais écrasé.
 
 ## 8. unused_measures.py (ménage)
 
@@ -2172,7 +2177,7 @@ Excel, trop peu pour montrer des connecteurs variés et des requêtes en chaîne
                      docs\, README.md, .dev
   PowerBI\           les projets : *.pbip (+ .Report / .SemanticModel),
                      TD_Indicateurs.xlsx, measures_config.json,
-                     propagation.json, catalogue_variations.json,
+                     propagation.json, figer.json, catalogue_variations.json,
                      _backupsPBIdouille\
   Autres outils\     recettes SVG, scripts autonomes : hors de l'app
   Archives\          anciens paquets
@@ -2221,6 +2226,7 @@ relit tout :
 | `measures_config.json` | onglet Mesures |
 | `TD_Indicateurs.xlsx`, **colonnes comprises** | onglet Mesures (le cache d'en-têtes est invalidé) |
 | grille des sources (`propagation.json`) | onglet Rapport |
+| visuels à figer (`figer.json`) | onglet Rapport |
 | pages et visuels | Wireframe (reste sur la page courante) |
 | mesures inutilisées | ChopChop (différé : à la prochaine visite de l'onglet) |
 

@@ -220,8 +220,28 @@ ses vraies mesures : le clic filtre alors les autres visuels normalement.
 
 Les visuels non cochés gardent leur paramètre. Le formatage par mesure reste en place.
 
+### Les cases sont gardées
+
+Cocher une seule fois suffit. Les cases s'enregistrent toutes seules dans `figer.json`, à
+côté du `.pbip`. Les versions du rapport dans ce dossier partagent ce fichier.
+
+| Cases | Ce qui sera figé |
+|---|---|
+| Une page cochée | Tous ses visuels à paramètre, y compris ceux ajoutés plus tard. |
+| Une page cochée, sauf un visuel | Toute la page, sauf ce visuel. |
+| Des visuels cochés | Ces visuels seulement. |
+
+La colonne **État** dit ce qui ne suit pas encore sa case : `paramètre, à figer` ou
+`figé, décoché`.
+
+**Clic droit** sur une ligne (ou plusieurs) : figer ou revenir au paramètre pour ces lignes
+seulement, sans changer les cases.
+
+### Revenir en arrière
+
 **Revenir au paramètre** remet le paramètre et ses filtres. Le formatage et les mesures
 ajoutés entre-temps restent. Le retour est gardé dans le visuel : aucun fichier à part.
+Les cases ne changent pas : **Figer les mesures** refige les mêmes visuels ensuite.
 
 | Le journal dit | Pourquoi |
 |---|---|

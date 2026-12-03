@@ -26,6 +26,8 @@ catalogue_variations.json
 # <rapport>.propagation.json, lu en repli
 propagation.json
 *.propagation.json
+# la carte des visuels à figer, partagée de la même façon
+figer.json
 
 # --- hors périmètre : ce dépôt ne porte que l'APPLICATION ---
 # outils autonomes et anciens scripts du dossier de travail : ils ne font
