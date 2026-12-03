@@ -205,6 +205,33 @@ L'Excel et ses colonnes se règlent dans
 **Propager puis colorer** lance les deux, dans cet ordre, avec les cases **Aperçu** de
 chaque section. Une écriture réelle demande une confirmation.
 
+## Figer les mesures des visuels
+
+Monter un visuel avec un paramètre de champ va vite. Mais un clic dans ce visuel choisit
+un ICP pour **tous** les visuels du même paramètre. **Figer** remplace le paramètre par
+ses vraies mesures : le clic filtre alors les autres visuels normalement.
+
+1. Dans Power BI Desktop, afficher les bonnes mesures et **enregistrer**.
+2. Dans **Rapport**, cocher une page ou des visuels dans la liste.
+3. Laisser **Aperçu (dry-run)** coché, cliquer **Figer les mesures** et lire le journal :
+   il nomme les mesures gardées et les filtres retirés.
+4. Décocher **Aperçu (dry-run)**, cliquer **Figer les mesures** et confirmer.
+5. Fermer Desktop **sans enregistrer**, puis rouvrir le `.pbip`.
+
+Les visuels non cochés gardent leur paramètre. Le formatage par mesure reste en place.
+
+**Revenir au paramètre** remet le paramètre et ses filtres. Le formatage et les mesures
+ajoutés entre-temps restent. Le retour est gardé dans le visuel : aucun fichier à part.
+
+| Le journal dit | Pourquoi |
+|---|---|
+| Moins de mesures affichées que selon les filtres | Un segment en choisit une partie. Seules les mesures affichées sont figées. |
+| Des mesures lisent le choix fait dans le paramètre | Une couleur « ICP choisi », par exemple, ne sait plus quel ICP est choisi. |
+| Le paramètre sert aussi dans un autre puits | Une matrice avec **Calcul** en lignes ne peut pas être figée. |
+| Un signet cite ce visuel | Le signet est à mettre à jour dans Desktop. |
+
+Un paramètre qui choisit des **colonnes**, comme un axe de dates, n'est jamais figé.
+
 ---
 
 ← [3.5 JSON brut](03-5-json-brut.md) · [Sommaire](../README.md) · [5 Sources de données](05-sources-de-donnees.md) →

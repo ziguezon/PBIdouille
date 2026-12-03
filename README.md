@@ -175,6 +175,7 @@ doublon. Tout ce qui est réécrit est d'abord sauvegardé.
 | `bidouille\moteurs\generate_measures.py` | génère mesures, variations, branches, cibles et tables paramètre dans le TMDL |
 | `bidouille\moteurs\propagate_cf.py` | propage le formatage conditionnel d'un ICP gabarit, selon la grille des sources |
 | `bidouille\moteurs\color_matrix_by_kpi.py` | colore les colonnes d'une matrice par ICP (couleurs de l'Excel) |
+| `bidouille\moteurs\figer_mesures.py` | remplace un paramètre de champ par ses mesures dans un visuel, et revient en arrière |
 | `bidouille\moteurs\unused_measures.py` | analyse de ce qui ne sert plus (mesures, colonnes, tables) |
 | `bidouille\moteurs\unused_measures_ui.py` | le panneau ChopChop |
 | `bidouille\moteurs\lineage.py` | les sources de données du rapport ouvert |
@@ -1707,6 +1708,23 @@ couleur pour toutes les variations), pour distinguer les ICP d'un coup d'œil.
 Procédure : configurer le gabarit + la colonne `couleur` → enregistrer dans
 Desktop → `py color_matrix_by_kpi.py` → fermer Desktop **sans enregistrer** →
 rouvrir. Idempotent.
+
+## 7c. figer_mesures.py (paramètre de champ → vraies mesures)
+
+Un clic dans un visuel à paramètre de champ filtre le paramètre, donc tous les visuels
+qui s'en servent. `figer` retire le paramètre d'un visuel (`fieldParameters`) et ses
+filtres, et garde les mesures qu'il affichait (`projections`, telles que Desktop les a
+enregistrées). `defiger` remet le tout.
+
+- Ce qui est retiré est noté dans une **annotation** du visuel (`PBIdouille.figer`),
+  prévue par le format PBIR. Elle suit le visuel s'il est copié.
+- Seuls les paramètres de **mesures** sont figés. Un paramètre de colonnes reste.
+- Refusés : un paramètre sans mesure enregistrée, et un paramètre dont une colonne sert
+  aussi dans un puits (Calcul en lignes d'une matrice).
+- Signalés : une liste réduite par un segment, une mesure qui lit le choix du paramètre,
+  un signet qui cite le visuel.
+
+Dans l'onglet Rapport, cocher des pages ou des visuels. Sans case cochée, rien ne part.
 
 ## 8. unused_measures.py (ménage)
 
