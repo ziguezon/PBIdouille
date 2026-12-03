@@ -47,9 +47,10 @@ COL_QUOI, COL_QUAND, COL_DETAIL = range(3)
 class BackupsDialog(QDialog):
     """Liste des sauvegardes du projet + bouton Restaurer."""
 
-    def __init__(self, project_root, parent=None, on_restored=None):
+    def __init__(self, project_root, parent=None, on_restored=None, model_dir=None):
         super().__init__(parent)
         self.project_root = Path(project_root)
+        self.model_dir = model_dir     # rangé ailleurs : ses sauvegardes aussi
         self.on_restored = on_restored          # rappel après restauration
         self.setWindowTitle("Sauvegardes et restauration")
         self.resize(940, 560)
@@ -91,7 +92,7 @@ class BackupsDialog(QDialog):
 
     def reload(self):
         self.tree.clear()
-        self.sessions = br.list_sessions(self.project_root)
+        self.sessions = br.sessions_du_projet(self.project_root, self.model_dir)
         if not self.sessions:
             self.info.setText(
                 f"Aucune sauvegarde sous <b>{self.project_root}\\{br.PARENT}</b>. "
@@ -124,6 +125,10 @@ class BackupsDialog(QDialog):
                     "Sauvegarde antérieure au manifeste : la destination de "
                     "chaque fichier est reconstituée par correspondance de nom.")
                 item.setText(COL_QUOI, s["outil"] + "   [ancienne]")
+            if s.get("partage"):
+                item.setText(COL_QUOI, item.text(COL_QUOI) + "   [modèle partagé]")
+                item.setToolTip(COL_QUOI, "Sauvegarde rangée à côté du modèle :\n"
+                                + s["dossier"])
             if orphans:
                 item.setText(COL_DETAIL, detail + f"  ⚠ {orphans} sans cible")
 
@@ -138,7 +143,7 @@ class BackupsDialog(QDialog):
                     marque = "  (destination déduite)"
                 child = QTreeWidgetItem([e["sauvegarde"] or "·", "", cible + marque])
                 if e.get("cible"):
-                    child.setToolTip(COL_DETAIL, str(self.project_root / cible))
+                    child.setToolTip(COL_DETAIL, str(Path(s["racine"]) / cible))
                 child.setFlags(Qt.ItemIsEnabled)
                 child.setForeground(COL_QUOI, muted)
                 child.setForeground(COL_DETAIL, muted)
@@ -176,7 +181,11 @@ class BackupsDialog(QDialog):
         efface = sum(1 for e in s["fichiers"] if e.get("action") == br.ABSENT)
         n = s["n_fichiers"] - s["n_orphelins"] - efface
         msg = [f"Restaurer la sauvegarde « {s['outil']} » du {s['date']} ?", ""]
-        msg.append(f"Projet sélectionné : {self.project_root}")
+        if s.get("partage"):
+            msg.append(f"Modèle partagé, dans : {s['racine']}\n"
+                       "Tous les rapports qui l'utilisent sont concernés.")
+        else:
+            msg.append(f"Projet sélectionné : {self.project_root}")
         msg.append(f"• {n} fichier(s) seront réécrits")
         recrees = sum(1 for e in s["fichiers"] if e.get("action") == br.DELETED)
         if recrees:
@@ -201,7 +210,7 @@ class BackupsDialog(QDialog):
             return
 
         try:
-            rep = br.restore_session(s["dossier"], self.project_root)
+            rep = br.restore_session(s["dossier"], s["racine"])
         except OSError as e:
             QMessageBox.critical(self, "Erreur d'écriture", str(e))
             return

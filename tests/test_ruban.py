@@ -138,7 +138,7 @@ vu: dict = {}
 
 
 class FauxDialogue:
-    def __init__(self, racine, parent=None, on_restored=None):
+    def __init__(self, racine, parent=None, on_restored=None, model_dir=None):
         vu["racine"] = Path(racine)
         self.on_restored = on_restored
 

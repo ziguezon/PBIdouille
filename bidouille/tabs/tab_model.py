@@ -218,6 +218,7 @@ class ModelTab(QWidget):
         r = ToolRunner(generate_measures.generate, titre_attente="Génération des mesures…",
                        model_dir=str(self.project.model_dir),
                        config=config,
+                       project_dir=str(self.project.folder),
                        dry_run=dry,
                        remove_orphans=self.chk_orphans.isChecked())
         r.line.connect(self.journal.ligne)

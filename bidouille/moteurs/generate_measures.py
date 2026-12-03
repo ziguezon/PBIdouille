@@ -1046,10 +1046,10 @@ def _ref_tmdl_re(table, colonne):
     return nom(table) + r"\." + nom(colonne)
 
 
-def colonne_citee(model_dir, table, colonne) -> bool:
+def colonne_citee(model_dir, table, colonne, project_dir=None) -> bool:
     """Une colonne d'une table est-elle citée ailleurs : DAX ('T'[c]),
-    relation (T.c), tri (sortByColumn) ou visuel d'un rapport du dossier ?
-    Prudent : un doute compte comme une citation, on ne renomme pas."""
+    relation (T.c), tri (sortByColumn) ou visuel d'un rapport, à côté du
+    modèle ou dans le dossier du .pbip (`project_dir`) ? Prudent : un doute compte comme une citation, on ne renomme pas."""
     model_dir = Path(model_dir)
     t_dax = (r"(?:'" + re.escape(table.replace("'", "''")) + r"'|(?<![\w'])"
              + re.escape(table) + r")\s*\[" + re.escape(colonne) + r"\]")
@@ -1072,7 +1072,8 @@ def colonne_citee(model_dir, table, colonne) -> bool:
     entite = re.compile(r'"Entity"\s*:\s*"' + re.escape(table) + r'"', re.I)
     propriete = re.compile(r'"Property"\s*:\s*"' + re.escape(colonne) + r'"', re.I)
     query_ref = (table + "." + colonne).casefold()
-    for rapport in model_dir.parent.glob("*.Report"):
+    dossiers = {model_dir.parent.resolve(), Path(project_dir or model_dir.parent).resolve()}
+    for rapport in (r for d in dossiers for r in d.glob("*.Report")):
         for j in rapport.rglob("*.json"):
             try:
                 t = j.read_text(encoding="utf-8-sig")
@@ -1630,8 +1631,12 @@ def variations_de_branche(branch_id, bdef, variations) -> list:
 
 
 def generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print,
-             cache_excel=None) -> dict:
+             cache_excel=None, project_dir=None) -> dict:
     """Génère les mesures et les tables paramètre (cf. _generate).
+
+    `project_dir` : le dossier du .pbip, d'où part un chemin relatif vers
+    l'Excel des indicateurs. Le modèle peut être partagé et rangé ailleurs ;
+    sans lui, le dossier du modèle.
 
     `cache_excel` : un dict que l'appelant garde d'un appel à l'autre pour ne
     relire l'Excel des indicateurs que s'il a changé (cf. _lignes_excel)."""
@@ -1640,7 +1645,8 @@ def generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print,
     _CACHE_LIGNES = cache_excel
     try:
         return _generate(model_dir, config, dry_run=dry_run,
-                         remove_orphans=remove_orphans, log=log)
+                         remove_orphans=remove_orphans, log=log,
+                         project_dir=project_dir)
     finally:
         _CACHE_LIGNES = avant
 
@@ -1653,7 +1659,8 @@ ATTRIBUT_TOUJOURS_PROPOSE = "direction"
 _SEP_SONDE = "⟦|⟧"
 
 
-def apercu_jetons(model_dir, config, variation="", cache_excel=None) -> dict:
+def apercu_jetons(model_dir, config, variation="", cache_excel=None,
+                  project_dir=None) -> dict:
     """Ce que vaut chaque jeton, pour chaque KPI, cible et branche.
 
     Rien n'est recalculé ici : on ajoute à une COPIE du config des variations
@@ -1672,15 +1679,16 @@ def apercu_jetons(model_dir, config, variation="", cache_excel=None) -> dict:
     global _CACHE_LIGNES
     import copy
     model_dir = Path(model_dir)
+    project_dir = Path(project_dir or model_dir.parent)
     cfg = copy.deepcopy(config or {})
-    td = indicateurs_xlsx(cfg, model_dir.parent)
+    td = indicateurs_xlsx(cfg, project_dir)
     bloc = cfg.get("hardcodedAttributes")
     if not isinstance(bloc, dict):
         bloc = cfg["hardcodedAttributes"] = {}
     declares = dict(bloc.get("tokens") or {})
     xlsx = Path(bloc.get("xlsx") or td["path"])
     if not xlsx.is_absolute():
-        xlsx = model_dir.parent / xlsx
+        xlsx = project_dir / xlsx
     colonnes: list = []
     if xlsx.exists():
         avant = _CACHE_LIGNES
@@ -1739,7 +1747,8 @@ def apercu_jetons(model_dir, config, variation="", cache_excel=None) -> dict:
     cfg["fieldParameter"] = {"enabled": False}      # sans objet ici
 
     st = generate(model_dir, cfg, dry_run=True, remove_orphans=False,
-                  log=lambda *a, **k: None, cache_excel=cache_excel)
+                  log=lambda *a, **k: None, cache_excel=cache_excel,
+                  project_dir=project_dir)
     arbre = {n["name"]: n for n in st.get("arbre") or []}
 
     def racine(nom):
@@ -1770,11 +1779,13 @@ def apercu_jetons(model_dir, config, variation="", cache_excel=None) -> dict:
             "colonnes": colonnes}
 
 
-def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print) -> dict:
+def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print,
+              project_dir=None) -> dict:
     """Génère mesures + tables paramètre dans les TMDL de `model_dir`
     d'après `config` (dict du measures_config.json). Retourne les stats.
     dry_run / remove_orphans None = valeurs du config (settings)."""
     model_dir = Path(model_dir)
+    project_dir = Path(project_dir or model_dir.parent)
     tables_dir = model_dir / "definition" / "tables"
     if not tables_dir.exists():
         raise SystemExit(f"Modèle introuvable : {tables_dir}")
@@ -1837,12 +1848,12 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
     # pour le KPI (lue dans l'Excel), au lieu d'un LOOKUPVALUE à l'exécution.
     hardcoded = config.get("hardcodedAttributes") or {}
     # Excel des indicateurs : défini UNE fois dans le config (cf. indicateurs_xlsx)
-    td = indicateurs_xlsx(config, model_dir.parent)
+    td = indicateurs_xlsx(config, project_dir)
     hc: dict = {}                 # label -> {clé KPI : valeur formatée}
     if hardcoded.get("tokens"):
         hx = Path(hardcoded.get("xlsx") or td["path"])
         if not hx.is_absolute():
-            hx = model_dir.parent / hx
+            hx = project_dir / hx
         hkey = hardcoded.get("keyColumn") or td["keyColumn"]
         for label, col in hardcoded["tokens"].items():
             hc[label] = read_attribute_map(hx, hkey, col)
@@ -2608,7 +2619,8 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
                 # (ou renommées) avec les noms du config
                 new_ttext, nommees, refus = colonnes_icp(
                     avec_tri, noms_icp,
-                    lambda col, t=tname: colonne_citee(model_dir, t, col))
+                    lambda col, t=tname: colonne_citee(
+                        model_dir, t, col, project_dir))
                 retouches += nommees
                 for r in refus:
                     fp_statuses.append(f"⚠ {tname} : {r}")

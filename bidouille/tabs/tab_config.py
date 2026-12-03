@@ -376,6 +376,7 @@ class ConfigTab(QWidget):
         self.project = None
         self._config: dict = {}
         self._current: str | None = None   # id de la variation affichée
+        self._cache_mesures: tuple = (None, ({}, []))   # cf. _mesures_du_modele
         self._loading = False              # évite les signaux pendant le peuplement
         self._dirty = False
         # branche -> set des variations qu'elle N'applique PAS : une variation
@@ -1163,7 +1164,8 @@ class ConfigTab(QWidget):
         try:
             st = gm.generate(self.project.model_dir, cfg, dry_run=True,
                              remove_orphans=False, log=log,
-                             cache_excel=self._cache_excel)
+                             cache_excel=self._cache_excel,
+                             project_dir=self.project.folder)
         except SystemExit as e:
             self.apercu_fp.erreur("Aperçu impossible : " + str(e))
             return
@@ -1850,7 +1852,8 @@ class ConfigTab(QWidget):
         try:
             st = gm.generate(self.project.model_dir, copy.deepcopy(self._config),
                              dry_run=True, remove_orphans=False, log=log,
-                             cache_excel=self._cache_excel)
+                             cache_excel=self._cache_excel,
+                             project_dir=self.project.folder)
         except SystemExit as e:
             self.arbre_mesures.erreur("Aperçu impossible : " + str(e))
             return
@@ -2359,7 +2362,8 @@ class ConfigTab(QWidget):
             return None
         config = self._config if config is None else config
         try:
-            _chemin, colonnes, bases = demarrage.td_pour_config(config, self.project.model_dir)
+            _chemin, colonnes, bases = demarrage.td_pour_config(
+                config, self.project.model_dir, self.project.folder)
         except (OSError, UnicodeDecodeError) as e:
             self.journal.erreur(f"Modèle illisible : {e}")
             return None
@@ -2845,6 +2849,19 @@ class ConfigTab(QWidget):
             if not cibles:
                 notes.append("(aucune cible trouvée, vérifier le dossier des "
                              "cibles dans ⚙ Réglages)")
+        if self.chk_kpi.isChecked() and not roots:
+            s = self._config.get("settings") or {}
+            aucune = (self.project is not None and self.project.model_dir is not None
+                      and not self._preview_kpis())
+            notes.insert(0, (
+                "(aucune mesure de base trouvée dans la table "
+                f"« {s.get('sourceTable') or '_mesures'} »"
+                + (f", dossier « {s['sourceFolder']} »" if s.get("sourceFolder") else "")
+                + " : vérifier ⚙ Réglages → Génération)") if aucune else
+                "(aucune mesure de base ne passe les filtres de la portée)")
+        if not roots and (self.chk_kpi.isChecked() or self.chk_cible.isChecked()):
+            self._ecrire_apercu([[(n, "etiquette")] for n in notes])
+            return
         if not roots:
             self._ecrire_apercu([[(
                 "Portée vide : cocher « générer pour les ICP » et/ou « générer "
@@ -2933,7 +2950,8 @@ class ConfigTab(QWidget):
         try:
             donnees = gm.apercu_jetons(self.project.model_dir, self._config,
                                        self._current or "",
-                                       cache_excel=self._cache_excel)
+                                       cache_excel=self._cache_excel,
+                                       project_dir=self.project.folder)
         except SystemExit as e:
             ex.erreur("Aperçu impossible : " + str(e))
             return
@@ -3117,7 +3135,8 @@ class ConfigTab(QWidget):
             try:
                 st = gm.generate(self.project.model_dir, cfg, dry_run=True,
                                  remove_orphans=False, log=log,
-                                 cache_excel=self._cache_excel)
+                                 cache_excel=self._cache_excel,
+                                 project_dir=self.project.folder)
                 noeuds = {n["name"]: n for n in st.get("arbre") or []}
             except SystemExit as e:
                 erreur = "aperçu impossible : " + str(e)
@@ -3287,24 +3306,38 @@ class ConfigTab(QWidget):
         self.cmb_kinds.blockSignals(False)
 
     def _preview_kpis(self, kinds=None, tpl_ex=None) -> list:
-        """KPI du modèle, filtrés par TYPE de format si `kinds` est donné :
-        l'aperçu montre alors exactement les bases qui recevront la
-        variation, et aucune autre."""
-        if not self.project:
+        """Les mesures de BASE, lues dans le modèle comme la génération les
+        lit, filtrées par TYPE de format si `kinds` est donné : l'aperçu montre
+        alors exactement les bases qui recevront la variation, et aucune autre.
+
+        Elles venaient de la table paramètre de champ, qui n'existe pas avant
+        la première génération : l'aperçu montrait un « ICP » fictif, et rien
+        de vrai à déplier. Sans modèle à lire, « ICP » sert encore d'exemple."""
+        if not self.project or self.project.model_dir is None:
             return ["ICP"]
         try:
-            noms = model_reader.kpis(self.project)
+            ex, noms = self._mesures_du_modele()
         except Exception:
             return ["ICP"]
         if kinds:
-            try:
-                ex, _ = gm.read_measures(self.project.model_dir, self._config)
-                noms = [n for n in noms
-                        if gm.format_kind((ex.get(n) or {}).get("format")) in kinds
-                        or gm.name_included(tpl_ex or {}, n)]
-            except Exception:
-                pass
+            noms = [n for n in noms
+                    if gm.format_kind((ex.get(n) or {}).get("format")) in kinds
+                    or gm.name_included(tpl_ex or {}, n)]
         return noms[:6]
+
+    def _mesures_du_modele(self) -> tuple:
+        """gm.read_measures, sans relire le fichier à chaque lettre tapée : il
+        n'est relu que s'il a changé, ou si le config regarde ailleurs."""
+        s = self._config.get("settings") or {}
+        src = (Path(self.project.model_dir) / "definition" / "tables"
+               / ((s.get("sourceTable") or "_mesures") + ".tmdl"))
+        etat = src.stat() if src.exists() else None
+        cle = (str(src), s.get("sourceFolder"),
+               etat and (etat.st_mtime_ns, etat.st_size))
+        if self._cache_mesures[0] != cle:
+            self._cache_mesures = (cle, gm.read_measures(self.project.model_dir,
+                                                         self._config))
+        return self._cache_mesures[1]
 
     def _preview_cibles(self) -> list:
         """[(cible racine, KPI)] — via generate_measures.scan_cibles, donc

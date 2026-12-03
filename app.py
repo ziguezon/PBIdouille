@@ -564,7 +564,8 @@ class BidouilleWindow(QMainWindow):
         if not self.project:
             return
         from tabs.dialog_backups import BackupsDialog
-        dlg = BackupsDialog(self.project.folder, self, on_restored=self._apres_restauration)
+        dlg = BackupsDialog(self.project.folder, self, on_restored=self._apres_restauration,
+                            model_dir=self.project.model_dir)
         dlg.exec_() if hasattr(dlg, "exec_") else dlg.exec()
 
     def _apres_restauration(self, rep):

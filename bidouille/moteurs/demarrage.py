@@ -156,12 +156,13 @@ def colonnes_td(config) -> list:
     return list(dict.fromkeys(c for c in cols if c))
 
 
-def td_pour_config(config, model_dir) -> tuple:
+def td_pour_config(config, model_dir, project_dir=None) -> tuple:
     """(chemin, colonnes, mesures) du TD qu'attend un config : à l'endroit
-    qu'il donne, avec ses noms de colonnes, une ligne par mesure de base telle
+    qu'il donne (un chemin relatif part du dossier du .pbip, `project_dir`), avec ses noms de colonnes, une ligne par mesure de base telle
     que la génération la voit (table et dossier des mesures du config). Sans
     mesure de base selon le config, celles de la table qui en porte le plus."""
-    chemin = Path(gm.indicateurs_xlsx(config, Path(model_dir).parent)["path"])
+    chemin = Path(gm.indicateurs_xlsx(
+        config, project_dir or Path(model_dir).parent)["path"])
     _mesures, bases = gm.read_measures(model_dir, config or {})
     if not bases:
         _config, _notes, bases = config_de_depart(model_dir)

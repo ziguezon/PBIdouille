@@ -67,7 +67,8 @@ segments. Dans **Portée**, laisser « générer pour les ICP ».
 
 **Aperçu des noms générés** liste chaque mesure à venir. Déplier un nom pour voir
 son DAX final, jetons remplacés, et ses attributs. Rien n'est écrit à ce stade,
-et l'aperçu suit la saisie.
+et l'aperçu suit la saisie. Il marche avant la toute première génération, même si les
+paramètres de champ n'existent pas encore.
 
 ### 7. Sauvegarder, puis générer
 

@@ -1440,6 +1440,7 @@ mt = tm.ModelTab()
 class _Proj:
     model_dir = fen.project.model_dir
     config_json = fen.project.config_json
+    folder = fen.project.folder
 
 
 mt.project = _Proj()

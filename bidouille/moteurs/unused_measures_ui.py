@@ -883,7 +883,7 @@ class ChopChopPanel(QWidget):
             if um.MODEL_DIR is not None and um.MODEL_DIR.exists():
                 self.refresh()
 
-        dlg = BackupsDialog(um.PBIP_DIR, self, on_restored=after)
+        dlg = BackupsDialog(um.PBIP_DIR, self, on_restored=after, model_dir=um.MODEL_DIR)
         dlg.exec_() if hasattr(dlg, "exec_") else dlg.exec()
 
     # ---- export ----------------------------------------------------------------

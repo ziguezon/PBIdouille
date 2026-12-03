@@ -21,6 +21,7 @@ chaque fichier, son chemin d'origine RELATIF au projet et ce qui lui est
 arrivé (modifié / supprimé). Restaurer devient alors mécanique.
 
   - BackupSession : à utiliser côté outil (save() puis close()) ;
+  - sessions_du_projet() : idem, plus celles d'un modèle rangé ailleurs ;
   - list_sessions() : toutes les sauvegardes d'un projet, la plus récente
     d'abord, tous outils confondus ;
   - restore_session() : remet les fichiers en place — en sauvegardant D'ABORD
@@ -313,6 +314,31 @@ def list_sessions(project_root, roots=None) -> list[dict]:
         for session in base.iterdir():
             if session.is_dir():
                 out.append(session_info(session, project_root))
+    out.sort(key=lambda i: i["horodatage"], reverse=True)
+    return out
+
+
+def sessions_du_projet(project_root, model_dir=None) -> list[dict]:
+    """list_sessions, PLUS les sauvegardes de CE modèle quand il est rangé dans
+    un autre dossier (modèle partagé) : une génération les écrit à côté de lui.
+    Elles portent `partage` = True, et leur `racine` est le dossier du modèle :
+    c'est elle qu'il faut passer à restore_session.
+
+    Elles restent là-bas plutôt qu'à côté du .pbip : leurs chemins y sont
+    relatifs, donc une copie du dossier du modèle se restaure en elle-même."""
+    out = list_sessions(project_root)
+    if model_dir is None:
+        return out
+    modele = Path(model_dir).resolve()
+    ailleurs = modele.parent
+    if ailleurs == Path(project_root).resolve():
+        return out
+    for s in list_sessions(ailleurs, ["_tmdl_backups"]):
+        # le dossier peut contenir d'autres modèles : on ne garde que le nôtre
+        if any(e.get("cible") and modele in (ailleurs / e["cible"]).resolve().parents
+               for e in s["fichiers"]):
+            s["partage"] = True
+            out.append(s)
     out.sort(key=lambda i: i["horodatage"], reverse=True)
     return out
 
