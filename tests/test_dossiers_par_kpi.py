@@ -68,7 +68,7 @@ check("défaut : ceux des settings, la variation en branche comme les autres",
           "{baseFolder}\\_{variation}"))
 check("par KPI : les motifs des settings sont ignorés",
       gm.motifs_dossiers({"folderLayout": "kpi", "displayFolderPattern": "x"})
-      == ("{baseFolder}\\_{kpi}", "{baseFolder}\\_{kpi}\\{branch}", "{baseFolder}"))
+      == ("{baseFolder}\\_{kpi}", "{baseFolder}\\_{kpi}\\__{branch}", "{baseFolder}"))
 check("valeur inconnue = par variation", gm.motifs_dossiers({"folderLayout": "?"})[0]
       == "{baseFolder}")
 
@@ -122,10 +122,10 @@ sous_br = [n for n, x in arbre.items() if x["parent"] == br]
 check(f"la base « {K} » reste dans {SRC}", dossiers[K] == SRC)
 check(f"ses variations dans {SRC}\\_{K} ({len(var_k)})",
       var_k and all(dossiers[n] == f"{SRC}\\_{K}" for n in var_k if not impose(n, arbre)))
-check(f"la mesure de branche « {br} » dans {SRC}\\_{K}\\{B}",
-      dossiers[br] == f"{SRC}\\_{K}\\{B}")
+check(f"la mesure de branche « {br} » dans {SRC}\\_{K}\\__{B}",
+      dossiers[br] == f"{SRC}\\_{K}\\__{B}")
 check(f"… et ses variations avec elle, pas un cran plus bas ({len(sous_br)})",
-      sous_br and all(dossiers[n] == f"{SRC}\\_{K}\\{B}" for n in sous_br
+      sous_br and all(dossiers[n] == f"{SRC}\\_{K}\\__{B}" for n in sous_br
                       if not impose(n, arbre)))
 imp = [n for n in var_k if impose(n, arbre)]
 imp_br = [n for n in sous_br if impose(n, arbre)]
@@ -133,7 +133,7 @@ check(f"un dossier IMPOSÉ ({{baseFolder}}\\_SVG, {{folder}}\\_CF) reste dans le
       f"dossier du KPI : {sorted({dossiers[n] for n in imp})}",
       imp and all(dossiers[n].startswith(f"{SRC}\\_{K}\\") for n in imp))
 check("… et dans celui de la branche en branche",
-      imp_br and all(dossiers[n].startswith(f"{SRC}\\_{K}\\{B}\\") for n in imp_br))
+      imp_br and all(dossiers[n].startswith(f"{SRC}\\_{K}\\__{B}\\") for n in imp_br))
 cible = next(n for n, x in arbre.items() if x["type"] == "cible")
 var_c = [n for n, x in arbre.items() if x["parent"] == cible and x["type"] == "variation"]
 check(f"la cible reste dans _cibles, ses variations dans _cibles\\_{K}",

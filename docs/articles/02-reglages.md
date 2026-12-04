@@ -68,7 +68,7 @@ le config ne demande plus.
 | Choix | `Weight 7d avg` | `Weight YTD 7d avg` |
 |---|---|---|
 | **par variation** | `_indicateurs\_7d avg` | `_indicateurs\__YTD\_7d avg` |
-| **par ICP** | `_indicateurs\_Weight` | `_indicateurs\_Weight\YTD` |
+| **par ICP** | `_indicateurs\_Weight` | `_indicateurs\_Weight\__YTD` |
 
 Par ICP, le `_` garde les dossiers ensemble, à part des mesures de base. Les deux
 motifs de dossier ne servent pas et sont grisés. Changer de rangement
@@ -143,6 +143,18 @@ Les deux formes ne donnent pas toujours le même résultat : voir
 
 **Patron** définit l'enveloppe, avec `{variationRef}` pour la mesure enveloppée. Vide, il est
 déduit du DAX de la branche. Il doit être rempli si ce DAX ne cite pas `{baseRef}`.
+
+### Nom dans le segment
+
+**Nom dans le segment** donne à la branche un autre nom dans un segment posé sur
+`TD_Calculs_Branches[Libellé]`, par exemple `Cumulatif` pour `YTD`. Partout ailleurs, la
+branche garde son nom : `Weight YTD`, son dossier, la colonne `Branche` des tables
+paramètre. Vide : le nom de la branche. Dans le config : `"label": "Cumulatif"` dans la
+branche.
+
+**Hors branche, nom dans le segment**, sous la liste de gauche, fait de même pour ce qui
+n'est dans aucune branche : `Réel` peut devenir `Période` dans le segment. Dans le config :
+`"noBranch": { "label": "Période" }`. Voir [Les tables TD_Calculs](03-4-parametres-de-champ.md#les-tables-td_calculs-et-td_calculs_branches).
 
 ## Mesures cibles
 

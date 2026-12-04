@@ -112,9 +112,7 @@ variation double chaque base ; laisser **Aperçu (dry-run)** coché pour la
 première génération. Les tables paramètre de champ, désactivées dans cet
 exemple, s'activent ensuite dans **Paramètres de champ**.
 
-**Partager** : sur GitHub, branche `stable`, **Code → Download ZIP**. Le
-dossier extrait démarre toujours en **édition production** (cf. §13,
-« Édition production / dev ») : le fichier `.dev` n'est jamais versionné.
+**Partager** : sur GitHub, branche `stable`, **Code → Download ZIP**.
 
 **Branches** : `stable` est ce qu'on partage ; `experimental` porte le
 travail en cours.
@@ -158,7 +156,7 @@ Les onglets :
 | **Rapport** | Propage le formatage d'un ICP gabarit vers les autres (grille des sources) ; colore les matrices |
 | **Radiographie 🩻** | La carte d'un rapport, pour le comprendre : le lignage de la source à la page, ICP et variations, ce que chaque visuel affiche et ce qui le filtre, où sert chaque colonne, et d'où vient chaque table (vue Par source) |
 | **ChopChop 🪓** | Mesures, colonnes et tables que plus rien n'utilise ; export ; restauration des sauvegardes |
-| **Wireframe** | Plan des pages et des visuels (édition dev seulement) |
+| **Wireframe** | Plan des pages et des visuels : déplacer, grouper, aligner, importer un gabarit |
 
 Principe directeur : **une seule source de vérité par chose**. Les calculs
 vivent dans `measures_config.json`, les attributs des ICP dans l'Excel des
@@ -236,7 +234,11 @@ deux tables calculées, une rangée par calcul et par valeur de branche, reliée
 aux colonnes Calcul et Branche de chaque table paramètre. La seconde n'est
 créée qu'à partir de deux valeurs. L'annotation `PBIdouille_Table` les
 reconnaît même renommées ; une table faite à la main sous ce nom n'est jamais
-touchée, et une colonne déjà reliée le reste.
+touchée, et une colonne déjà reliée le reste. Leur colonne `Libellé` est le
+texte des segments : `label` dans la définition d'une branche, `noBranch.label` pour le
+hors-branche, `tdLabels.calculs`
+pour un calcul ; une table d'avant cette colonne
+la reçoit à la génération suivante.
 
 **Le DAX sous le « = »** : `measure_block` écrit toujours une ligne vide
 indentée (`\t\t\t`) juste après `measure 'Nom' =`, puis le DAX. C'est la forme
@@ -638,15 +640,15 @@ mesures de base.
 ```
 _indicateurs\Weight                          (la base)
 _indicateurs\_Weight\Weight 7d avg
-_indicateurs\_Weight\YTD\Weight YTD
-_indicateurs\_Weight\YTD\Weight YTD 7d avg
+_indicateurs\_Weight\__YTD\Weight YTD
+_indicateurs\_Weight\__YTD\Weight YTD 7d avg
 _cibles\_Weight\Weight cible écart           (les cibles pareil, sous leur dossier)
 ```
 
 Les deux motifs ne pouvaient pas dire « par ICP » à eux seuls : une variation
 **en branche** prend le motif des variations avec le dossier de la branche
 pour `{baseFolder}`, et `{baseFolder}\_{kpi}` la rangerait un cran trop bas
-(`…\_Weight\YTD\_Weight`). Le rangement par ICP a donc ses trois motifs à lui
+(`…\_Weight\__YTD\_Weight`). Le rangement par ICP a donc ses trois motifs à lui
 (`generate_measures.DOSSIERS_PAR_KPI`). Une variation qui **impose** son
 dossier (`{baseFolder}\_SVG`, `{folder}\_CF`) le garde, mais `{baseFolder}`
 y désigne le dossier de l'ICP : la sparkline de Weight reste dans le dossier de
@@ -2185,7 +2187,7 @@ Excel, trop peu pour montrer des connecteurs variés et des requêtes en chaîne
 ```
 <dossier de travail>\
   PBIdouille\        l'outil, ce dépôt git : app.py, bidouille\, tests\,
-                     docs\, README.md, .dev
+                     docs\, README.md
   PowerBI\           les projets : *.pbip (+ .Report / .SemanticModel),
                      TD_Indicateurs.xlsx, measures_config.json,
                      propagation.json, figer.json, catalogue_variations.json,
@@ -2368,38 +2370,18 @@ rangée « Portée » de l'éditeur de variations réclamait 1424 px à elle seu
 le libellé du projet 984 (chemin complet, désormais en infobulle) — la
 fenêtre descend de ~2300 px de large à ~1860, journal compris.
 
-### Édition production / dev — la version qu'on partage
+### La version qu'on partage
 
-La version partagée est l'édition **production** : ce qui n'est
-pas encore assez éprouvé pour être confié à d'autres y est **masqué** (le code
-reste, il n'est pas offert) :
-
-| | production | dev |
-|---|---|---|
-| Mesures, Rapport, Réglages, Bibliothèque, Sources de données, Radiographie | ✔ | ✔ |
-| Wireframe | **absent** : pas encore utilisable pour un usager | l'onglet complet |
-| ChopChop | analyse, export, suppression | idem |
-
-**La production est le défaut.** L'édition dev ne s'obtient qu'en posant un
-fichier **`.dev`** à côté de `app.py` (ou `PBIDOUILLE_DEV=1`) — jamais versionné,
-donc jamais dans le zip de GitHub. Un dossier sans lui est en production :
-impossible de partager la version dev par mégarde, alors que l'inverse
-(oublier de « passer en production » avant de partager) l'aurait permis. Le titre de la fenêtre porte
-la version, et « (dev) » hors production. Voir `bidouille/core/edition.py`.
-
-L'objet Wireframe existe quand même en production (il ne lit rien sans
-projet) ; s'il était un jour réaffiché, il serait en **lecture seule**. Les
-méthodes qui écrivent refusent aussi d'elles-mêmes en production — pas
-seulement leurs boutons : un raccourci (Ctrl+Z) ou un appel oublié ne passe
-pas. `tests/test_edition.py` force chacune et vérifie que rien n'est écrit.
+Tous les onglets sont offerts à tous. L'onglet Wireframe a longtemps été masqué
+sans un fichier `.dev` à côté de `app.py` ; ce fichier n'a plus d'effet.
 
 **Partager** : le zip de la branche `stable` sur GitHub. Il ne contient que
 les fichiers **suivis par git** (jamais un projet, un Excel, une sauvegarde
 ou une bibliothèque personnelle : `.gitignore` les tient dehors).
 `tests/test_python38.py` vérifie que chaque module de l'app se lit en
 **Python 3.8** et porte `from __future__ import annotations`, qu'aucune
-fonction postérieure à 3.8 n'est appelée (`removeprefix`…), et qu'aucun
-`.dev` n'est versionné. À lancer avant de pousser sur `stable`.
+fonction postérieure à 3.8 n'est appelée (`removeprefix`…). À lancer avant de
+pousser sur `stable`.
 
 ### Tests
 
@@ -2860,7 +2842,7 @@ filtre et son Relire (tests).
 
 La carte d'un rapport (section 9b), en plusieurs vues, avec à
 droite la fiche de l'élément choisi et des liens de l'une à l'autre. Lecture
-seule, donc aussi en production.
+seule.
 
 - **Par page** (défaut) : page → visuel → champs, rangés par **rôle** comme
   dans le volet Visualisations (Axe, Valeurs, Légende, Lignes… : la clé du

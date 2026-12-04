@@ -1130,19 +1130,56 @@ def valeurs_distinctes(valeurs) -> list:
     return out
 
 
-def source_td(valeurs) -> str:
-    """Le DAX d'une table TD : {("Réel", 0), ("PY", 1)}, indenté en TMDL."""
+LIBELLE_TD = "Libellé"
+
+
+def libelles_td(valeurs, choisis) -> tuple:
+    """(libellés, refusés) : le libellé de chaque valeur, dans l'ordre. Sans
+    libellé choisi, la valeur elle-même. Deux valeurs ne peuvent pas avoir le
+    même : Power BI refuse de trier une colonne dont un texte a deux rangs.
+    Elles gardent alors leur valeur, et le libellé est dans `refusés`."""
+    choisis = choisis if isinstance(choisis, dict) else {}
+    out = [str(choisis.get(v) or "").strip() or v for v in valeurs]
+    refuses: list = []
+    while True:
+        groupes: dict = {}
+        for i, lib in enumerate(out):
+            groupes.setdefault(lib.rstrip().casefold(), []).append(i)
+        doubles = [g for g in groupes.values() if len(g) > 1]
+        if not doubles:
+            return out, refuses
+        for g in doubles:
+            refuses.append(out[g[0]])
+            for i in g:
+                out[i] = valeurs[i]
+
+
+def source_td(valeurs, libelles=None) -> str:
+    """Le DAX d'une table TD : {("YTD", 1, "Cumul annuel")}, indenté en TMDL."""
     ind = "\t\t\t\t"
+    fins = ([""] * len(valeurs) if libelles is None
+            else [', "' + dax_str(lib) + '"' for lib in libelles])
     return (ind + "{\n"
-            + ",\n".join(ind + '    ("' + dax_str(v) + '", ' + str(i) + ")"
-                         for i, v in enumerate(valeurs))
+            + ",\n".join(ind + '    ("' + dax_str(v) + '", ' + str(i) + fin + ")"
+                         for i, (v, fin) in enumerate(zip(valeurs, fins)))
             + "\n" + ind + "}\n")
 
 
-def td_table_file(table, colonne, valeurs) -> str:
-    """Fichier .tmdl complet d'une NOUVELLE table TD : sa colonne, et un ordre
-    masqué qui la trie."""
+def colonne_libelle(nom, ordre) -> str:
+    """La colonne [Value3] d'une table TD : ce qu'un segment affiche."""
+    return ("\tcolumn " + quote_tmdl(nom) + "\n"
+            + "\t\tdataType: string\n"
+            + "\t\tlineageTag: " + str(uuid.uuid4()) + "\n"
+            + "\t\tsummarizeBy: none\n"
+            + "\t\tsourceColumn: [Value3]\n"
+            + ("\t\tsortByColumn: " + quote_tmdl(ordre) + "\n" if ordre else "") + "\n")
+
+
+def td_table_file(table, colonne, valeurs, libelles) -> str:
+    """Fichier .tmdl complet d'une NOUVELLE table TD : sa colonne, le libellé
+    que montre un segment, et un ordre masqué qui trie les deux."""
     ordre = "Ordre" if colonne.casefold() != "ordre" else "Rang"
+    lib = LIBELLE_TD if colonne.casefold() != LIBELLE_TD.casefold() else "Affichage"
     return (
         "table " + quote_tmdl(table) + "\n"
         + "\tlineageTag: " + str(uuid.uuid4()) + "\n\n"
@@ -1152,6 +1189,7 @@ def td_table_file(table, colonne, valeurs) -> str:
         + "\t\tsummarizeBy: none\n"
         + "\t\tsourceColumn: [Value1]\n"
         + "\t\tsortByColumn: " + ordre + "\n\n"
+        + colonne_libelle(lib, ordre)
         + "\tcolumn " + ordre + "\n"
         + "\t\tdataType: int64\n"
         + "\t\tisHidden\n"
@@ -1161,9 +1199,30 @@ def td_table_file(table, colonne, valeurs) -> str:
         + "\t\tsourceColumn: [Value2]\n\n"
         + "\tpartition " + quote_tmdl(table) + " = calculated\n"
         + "\t\tmode: import\n"
-        + "\t\tsource =\n" + source_td(valeurs) + "\n"
+        + "\t\tsource =\n" + source_td(valeurs, libelles) + "\n"
         + "\tannotation " + ANNOTATION_TD + " = "
         + ("calculs" if table == TD_CALCULS else "branches") + "\n\n")
+
+
+def td_a_jour(texte, valeurs, libelles):
+    """Le texte d'une table TD déjà générée, remis à jour : (texte, avis), ou
+    (None, None) si on ne la reconnaît pas. Une table d'avant les libellés
+    reçoit la colonne qui lui manque."""
+    src = SOURCE_BLOCK_RE.search(texte)
+    if not src or not colonne_de_valeur(texte, 1):
+        return None, None
+    ajout, avis = "", None
+    if not colonne_de_valeur(texte, 3):
+        if LIBELLE_TD.casefold() in noms_colonnes(texte):
+            libelles, avis = None, (f"une colonne « {LIBELLE_TD} » faite à la main est "
+                                    "déjà là, libellés non écrits")
+        else:
+            ajout = colonne_libelle(LIBELLE_TD, colonne_de_valeur(texte, 2))
+    neuf = texte[:src.start(2)] + source_td(valeurs, libelles) + texte[src.end(2):]
+    if ajout:
+        pos = re.search(r"^\tpartition\b", neuf, re.M).start()
+        neuf = neuf[:pos] + ajout + neuf[pos:]
+    return neuf, avis
 
 
 def tables_td(tables_dir) -> tuple:
@@ -1180,10 +1239,11 @@ def tables_td(tables_dir) -> tuple:
     return notres, noms
 
 
-def colonne_de_valeur1(texte):
-    """Le nom de la colonne [Value1] d'une table, ou None."""
+def colonne_de_valeur(texte, n):
+    """Le nom de la colonne [Value<n>] d'une table, ou None."""
     for genre, bloc in split_members(texte):
-        if genre == "column" and re.search(r"^\t\tsourceColumn: \[Value1\][ \t]*$", bloc, re.M):
+        if genre == "column" and re.search(
+                r"^\t\tsourceColumn: \[Value" + str(n) + r"\][ \t]*$", bloc, re.M):
             tete = COLONNE_TETE_RE.match(bloc)
             return _nom_tmdl(tete.group(1)) if tete else None
     return None
@@ -1618,20 +1678,21 @@ def scan_cibles(model_dir, config) -> list:
 #   « kpi » — un dossier par KPI, la base restant DEHORS ; dedans, toutes ses
 #   variations, et un dossier par branche qui porte la mesure de branche et
 #   ses variations. Le « _ » devant le KPI groupe les dossiers : sans lui,
-#   Power BI les trie entre les mesures de base :
+#   Power BI les trie entre les mesures de base. Le « __ » de la branche la met
+#   en tête du dossier de l'ICP, comme par variation :
 #       _indicateurs\Weight
 #       _indicateurs\_Weight\Weight 7d avg
-#       _indicateurs\_Weight\YTD\Weight YTD
-#       _indicateurs\_Weight\YTD\Weight YTD 7d avg
+#       _indicateurs\_Weight\__YTD\Weight YTD
+#       _indicateurs\_Weight\__YTD\Weight YTD 7d avg
 #
 # Les deux motifs des settings ne suffisent pas à dire « kpi » : une variation
 # EN BRANCHE prend le motif des variations avec le dossier de la branche pour
 # {baseFolder}, et {baseFolder}\_{kpi} redescendrait d'un cran
-# (…\_Weight\YTD\_Weight). D'où un troisième motif, propre à chaque rangement.
+# (…\_Weight\__YTD\_Weight). D'où un troisième motif, propre à chaque rangement.
 RANGEMENTS = ("variation", "kpi")
 DOSSIERS_PAR_KPI = {
     "variation": "{baseFolder}\\_{kpi}",                 # Weight 7d avg
-    "branche": "{baseFolder}\\_{kpi}\\{branch}",          # Weight YTD
+    "branche": "{baseFolder}\\_{kpi}\\__{branch}",        # Weight YTD
     "variation_en_branche": "{baseFolder}",              # Weight YTD 7d avg
 }
 
@@ -2544,6 +2605,7 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
     # -> Paramètres de champ) : [{name, rows, rangees, etat}], une rangée =
     # {affichage, libelle?, mesure, ordre, indicateur, calcul, branche}
     fp_detail: list = []
+    td_valeurs: dict = {}     # {"calculs": [...], "branches": [...]} : à libeller
     if fp_specs and fp_rows:
         # ordre des KPI : la colonne d'ordre de TD_Indicateurs si elle est
         # configurée, sinon le tri alphabétique de Power BI
@@ -2779,28 +2841,46 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
                 key=lambda b: 0 if b == fp_nobranch else rang_br.get(b, len(rang_br) + 1)))
             notres, noms_tables = tables_td(tables_dir)
             noms_tables |= {n.casefold() for n in textes_fp}
+            # les calculs : fieldParameter.tdLabels ; les branches : le
+            # « label » de chacune, réglé avec elle (⚙ Réglages → Branches)
+            choisis = fp.get("tdLabels")
+            choisis = {"calculs": (choisis or {}).get("calculs")
+                       if isinstance(choisis, dict) else None,
+                       "branches": {b: d.get("label") for b, d in branches.items()
+                                    if isinstance(d, dict) and d.get("label")}}
+            # le hors-branche (« Réel ») n'est pas une branche : son nom au
+            # segment est à part, `noBranch.label`, hors de fieldParameter
+            # (y écrire activerait les tables paramètre d'un config sans elles)
+            hors = config.get("noBranch")
+            if isinstance(hors, dict) and str(hors.get("label") or "").strip():
+                choisis["branches"].setdefault(fp_nobranch, str(hors["label"]))
             for role, td_nom, td_col, valeurs in (
                     ("calculs", TD_CALCULS, fp_calc_col, calculs),
                     ("branches", TD_BRANCHES, fp_branch_col, brs)):
                 libres = [n for n, texte_fp in textes_fp.items()
                           if td_col.casefold() in noms_colonnes(texte_fp)]
                 deja = role in notres
+                if not deja and role == "branches" and len(valeurs) < 2:
+                    continue              # un seul choix : rien à trancher
+                td_valeurs[role] = list(valeurs)
+                libelles, refuses = libelles_td(valeurs, choisis.get(role))
+                for lib in refuses:
+                    fp_statuses.append(f"⚠ paramètre, {td_nom} : le libellé « {lib} » sert "
+                                       "deux fois, la valeur est affichée à la place")
                 if deja:
                     td_path, td_nom, td_texte = notres[role]
-                    cle = colonne_de_valeur1(td_texte)
-                    src = SOURCE_BLOCK_RE.search(td_texte)
-                    if not cle or not src:
+                    cle = colonne_de_valeur(td_texte, 1)
+                    neuf, avis_td = td_a_jour(td_texte, valeurs, libelles)
+                    if neuf is None:
                         fp_statuses.append(f"⚠ {td_nom} : contenu non reconnu, non modifiée")
                         continue
-                    neuf = td_texte[:src.start(2)] + source_td(valeurs) + td_texte[src.end(2):]
+                    if avis_td:
+                        fp_statuses.append(f"⚠ {td_nom} : {avis_td}")
                     if re.sub(r"\s+", "", neuf) != re.sub(r"\s+", "", td_texte):
                         fp_writes.append((td_path, neuf))
                         fp_statuses.append(f"{td_nom} : mise à jour ({len(valeurs)} valeurs)")
                 else:
                     cle = td_col
-                    # un seul choix : rien à trancher
-                    if role == "branches" and len(valeurs) < 2:
-                        continue
                 libres = [n for n in libres if not relation_presente(
                     rel_texte + "".join(ajouts), n, td_col, td_nom)]
                 if not deja:
@@ -2811,7 +2891,7 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
                                            "déjà ce nom, gardée telle quelle et non reliée")
                         continue
                     fp_writes.append((tables_dir / (td_nom + ".tmdl"),
-                                      td_table_file(td_nom, cle, valeurs)))
+                                      td_table_file(td_nom, cle, valeurs, libelles)))
                     model_refs_needed.append(td_nom)
                     fp_statuses.append(f"{td_nom} : CRÉÉE ({len(valeurs)} valeurs)")
                 for n in libres:
@@ -2854,6 +2934,7 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
              "orphans": orphans, "fp_statuses": fp_statuses, "dry_run": bool(dry_run),
              "arbre": list(arbre.values()),
              "parametres": fp_detail,
+             "td_valeurs": td_valeurs,
              "parametres_colonnes": {"kpi": fp_kpi_col, "calcul": fp_calc_col,
                                      "branche": fp_branch_col},
              "parametres_actifs": bool(fp_specs)}

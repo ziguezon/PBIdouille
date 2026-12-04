@@ -65,6 +65,7 @@ from core.theme import (ACCENT, BLUE, RED, YELLOW, TEXT_DIM, TEXT_MUTED,
                         checkable_list_stylesheet, police_code,
                         rangee_transparente)
 from tabs.tab_model import ModelTab
+from tabs.fp_libelles import EditeurLibelles
 from tabs.fp_tables import EditeurTablesParametre
 from tabs.dialog_guide import bouton_schema
 from tabs.arbre_mesures import ArbreMesures
@@ -938,6 +939,9 @@ class ConfigTab(QWidget):
         self.g_lkp_label = line("Colonne du libellé affiché (ex. libelle_indicateur).")
         self.g_fp_relier = check("Relier la colonne ICP de chaque table à cette table")
         self.g_fp_td = check("Créer et relier TD_Calculs et TD_Calculs_Branches")
+        self.g_fp_libelles = EditeurLibelles()
+        self.g_fp_libelles.changed.connect(self._mark_dirty)
+        self.g_fp_libelles.changed.connect(self._fp_change)
         self.g_icp_colonnes = line("Colonnes qui disent l'ICP choisi, séparées par ;")
         self.g_icp_prefixe = line("Début du nom des mesures « ICP choisi ».")
         self.g_icp_prefixe.setPlaceholderText(gm.ICP_CHOISI_DEFAUT)
@@ -1028,10 +1032,13 @@ class ConfigTab(QWidget):
         rang_communs = QHBoxLayout()
         rang_communs.addWidget(
             self._collapsible("Réglages communs (noms de colonnes, libellés)", communs))
+        rang_communs.addWidget(self._collapsible(
+            "Libellés des calculs", self.g_fp_libelles))
         rang_communs.addStretch()
         rang_communs.addWidget(bouton_schema(self, "parametres"))
         gb_fp.layout().addLayout(rang_communs, gb_fp.layout().rowCount(), 0, 1, 3)
         gb_fp.layout().addWidget(communs, gb_fp.layout().rowCount(), 0, 1, 3)
+        gb_fp.layout().addWidget(self.g_fp_libelles, gb_fp.layout().rowCount(), 0, 1, 3)
 
         self.g_fp_tables.changed.connect(self._fp_change)
 
@@ -1093,6 +1100,7 @@ class ConfigTab(QWidget):
         self.g_lkp_label.setText(lkp.get("labelColumn", "") or "")
         self.g_fp_relier.setChecked(bool(fp.get("relateKpiColumn", True)))
         self.g_fp_td.setChecked(bool(fp.get("calcTables", True)))
+        self.g_fp_libelles.load(fp.get("tdLabels"))
         icp = self._config.get("selectedKpi") or {}
         self.g_icp_colonnes.setText("; ".join(str(c) for c in (icp.get("columns") or [])))
         self.g_icp_prefixe.setText(str(icp.get("prefix") or ""))
@@ -1146,6 +1154,7 @@ class ConfigTab(QWidget):
                 fp.pop("calcTables", None)
             else:
                 fp["calcTables"] = False
+            fset("tdLabels", self.g_fp_libelles.libelles())
         # les mesures « ICP choisi » : leurs réglages vivent à part, ils ne
         # dépendent pas des tables paramètre (une colonne de segment suffit)
         icp = dict(config.get("selectedKpi") or {})
@@ -1190,6 +1199,7 @@ class ConfigTab(QWidget):
             self.apercu_fp.erreur(f"Aperçu impossible : {type(e).__name__} : {e}")
             return
         avis += [x for x in st.get("fp_statuses") or [] if x.startswith("⚠")]
+        self.g_fp_libelles.set_valeurs(st.get("td_valeurs"))
         self.apercu_fp.afficher(st.get("parametres") or [],
                                 st.get("parametres_colonnes"),
                                 st.get("parametres_actifs", True), avis)
@@ -1476,8 +1486,8 @@ class ConfigTab(QWidget):
              "garde les dossiers ensemble, à part des mesures :\n"
              "   _indicateurs\\Weight\n"
              "   _indicateurs\\_Weight\\Weight 7d avg\n"
-             "   _indicateurs\\_Weight\\YTD\\Weight YTD\n"
-             "   _indicateurs\\_Weight\\YTD\\Weight YTD 7d avg\n"
+             "   _indicateurs\\_Weight\\__YTD\\Weight YTD\n"
+             "   _indicateurs\\_Weight\\__YTD\\Weight YTD 7d avg\n"
              "Les motifs ci-dessous sont alors ignorés.\n\n"
              "Changer de rangement DÉPLACE les mesures déjà générées à la\n"
              "prochaine génération (elles sont « modifiées », rien n'est\n"
@@ -1632,6 +1642,22 @@ class ConfigTab(QWidget):
         self.g_branches.setMinimumHeight(160)
         self.g_branches.itemChanged.connect(self._on_branch_toggle)
         gauche.addWidget(self.g_branches, 1)
+        aide_hors = (
+            "Le nom que montre un segment posé sur\n"
+            "TD_Calculs_Branches[Libellé] pour ce qui n'est dans AUCUNE\n"
+            "branche (le Réel), par exemple « Période ».\n\n"
+            "La colonne Branche des tables paramètre garde sa valeur\n"
+            "(Paramètres de champ → Réglages communs → Branche « hors\n"
+            "branche »).\n\n"
+            "Vide = cette valeur.")
+        hors_l = QHBoxLayout()
+        hors_l.addWidget(QLabel("Hors branche, nom dans le segment :"))
+        self.g_nobranch_label = QLineEdit()
+        self.g_nobranch_label.setToolTip(aide_hors)
+        self.g_nobranch_label.textChanged.connect(self._mark_dirty)
+        hors_l.addWidget(self.g_nobranch_label, 1)
+        hors_l.addWidget(self._help("Hors branche, nom dans le segment", aide_hors))
+        gauche.addLayout(hors_l)
 
         # ce que la branche choisie APPLIQUE : toutes les variations, sauf
         # celles qu'on décoche
@@ -1643,6 +1669,20 @@ class ConfigTab(QWidget):
         self.g_branch_pick.currentIndexChanged.connect(self._on_branch_pick)
         pick.addWidget(self.g_branch_pick, 1)
         droite.addLayout(pick)
+        aide_label = (
+            "Le nom que montre un segment posé sur\n"
+            "TD_Calculs_Branches[Libellé], par exemple « Cumulatif » pour YTD.\n\n"
+            "Partout ailleurs la branche garde son nom : mesures (Weight YTD),\n"
+            "dossiers, colonne Branche des tables paramètre.\n\n"
+            "Vide = le nom de la branche.")
+        label_l = QHBoxLayout()
+        label_l.addWidget(QLabel("Nom dans le segment :"))
+        self.g_branch_label = QLineEdit()
+        self.g_branch_label.setToolTip(aide_label)
+        self.g_branch_label.textChanged.connect(self._on_branch_label_changed)
+        label_l.addWidget(self.g_branch_label, 1)
+        label_l.addWidget(self._help("Nom dans le segment", aide_label))
+        droite.addLayout(label_l)
         note2 = QLabel("Les variations que cette branche applique. Toutes le sont par "
                        "défaut, et une variation ajoutée plus tard aussi : décocher celles "
                        "à exclure, ex. une cible autonome en {kpi} qui n'a pas à être "
@@ -1923,6 +1963,12 @@ class ConfigTab(QWidget):
                                     spec.get("calcul", "") or "Cible")
 
         self._load_branches()
+        hors = self._config.get("noBranch")
+        self.g_nobranch_label.setText(str((hors or {}).get("label") or "")
+                                      if isinstance(hors, dict) else "")
+        valeur = ((self._config.get("fieldParameter") or {}).get("noBranchLabel")
+                  or "Base")
+        self.g_nobranch_label.setPlaceholderText(f"vide = {valeur}")
         self._loading = False
 
     def _load_branches(self):
@@ -1950,12 +1996,16 @@ class ConfigTab(QWidget):
         # L'ancien format (liste blanche « variations ») se lit avec la même
         # règle que la génération, et sera réécrit en exclusions
         self._branch_exclu = {}
+        self._branch_label = {}
         self._branch_wrap = {
             b: str((bval or {}).get("wrap") or "")
             for b, bval in branches.items() if isinstance(bval, dict)}
         self._branch_subst = {
             b: bool(isinstance(bval, dict) and bval.get("substitution"))
             for b, bval in branches.items()}
+        self._branch_label = {
+            b: str((bval or {}).get("label") or "")
+            for b, bval in branches.items() if isinstance(bval, dict)}
         for b, bval in branches.items():
             appliquees = set(gm.variations_de_branche(b, bval, self._variations()))
             self._branch_exclu[b] = set(self._applicable_vars(b)) - appliquees
@@ -2000,6 +2050,11 @@ class ConfigTab(QWidget):
             self.g_branch_restrict.blockSignals(True)
             self.g_branch_restrict.clear()
             self.g_branch_restrict.blockSignals(False)
+        self.g_branch_label.setEnabled(bool(branch_ids))
+        if not branch_ids:
+            self.g_branch_label.blockSignals(True)
+            self.g_branch_label.clear()
+            self.g_branch_label.blockSignals(False)
 
     def _show_branch_restrict(self, branch_id):
         self._branch_pick_current = branch_id
@@ -2020,6 +2075,10 @@ class ConfigTab(QWidget):
             f"le DAX de {branch_id} ne cite pas {{baseRef}} : écrire le patron, "
             "ex. CALCULATE({variationRef}, DATESYTD({date}))")
         self.g_branch_wrap.blockSignals(False)
+        self.g_branch_label.blockSignals(True)
+        self.g_branch_label.setText(self._branch_label.get(branch_id, ""))
+        self.g_branch_label.setPlaceholderText(f"vide = {branch_id}")
+        self.g_branch_label.blockSignals(False)
         self.g_branch_envelopper.blockSignals(True)
         self.g_branch_envelopper.setChecked(not self._branch_subst.get(branch_id, False))
         self.g_branch_envelopper.blockSignals(False)
@@ -2042,6 +2101,15 @@ class ConfigTab(QWidget):
         }
         self._branch_wrap[b] = self.g_branch_wrap.text().strip()
         self._branch_subst[b] = not self.g_branch_envelopper.isChecked()
+        self._branch_label[b] = self.g_branch_label.text().strip()
+
+    def _on_branch_label_changed(self, *_):
+        if self._loading:
+            return
+        if self._branch_pick_current:
+            self._branch_label[self._branch_pick_current] = \
+                self.g_branch_label.text().strip()
+        self._mark_dirty()
 
     def _on_branch_envelopper(self, *_):
         b = self._branch_pick_current
@@ -2190,6 +2258,10 @@ class ConfigTab(QWidget):
                 value["substitution"] = True
             else:
                 value.pop("substitution", None)
+            if self._branch_label.get(b):
+                value["label"] = self._branch_label[b]
+            else:
+                value.pop("label", None)
             # des EXCLUSIONS, jamais une liste blanche : une variation ajoutée
             # plus tard est appliquée d'office (l'ancienne clé est migrée)
             value.pop("variations", None)
@@ -2203,6 +2275,16 @@ class ConfigTab(QWidget):
             self._config["branches"] = new_branches
         else:
             self._config.pop("branches", None)
+        hors = self._config.get("noBranch")
+        hors = dict(hors) if isinstance(hors, dict) else {}
+        if self.g_nobranch_label.text().strip():
+            hors["label"] = self.g_nobranch_label.text().strip()
+        else:
+            hors.pop("label", None)
+        if hors:
+            self._config["noBranch"] = hors
+        else:
+            self._config.pop("noBranch", None)
 
     def _fp_vocabulaire(self) -> dict:
         """Ce que les filtres d'une table paramètre proposent : les KPI du

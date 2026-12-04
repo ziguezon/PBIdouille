@@ -187,6 +187,36 @@ ses choix suivent l'ordre du config : la base, les cibles, puis les variations.
 | La table ou sa colonne est renommée dans Desktop | Elle est reconnue et garde son nouveau nom |
 | La case est décochée | Rien n'est créé ni mis à jour. Les tables en place restent |
 
+#### Les libellés dans les segments
+
+Chaque table a aussi une colonne `Libellé` : le texte à montrer dans un segment. Il se
+règle une fois, et ne change que ce segment :
+
+| Pour | Où | Exemple |
+|---|---|---|
+| une branche | **⚙ Réglages › Branches**, choisir la branche, **Nom dans le segment** | `YTD` → `Cumulatif` |
+| le hors branche | **⚙ Réglages › Branches**, **Hors branche, nom dans le segment** | `Réel` → `Période` |
+| un calcul | **Libellés des calculs**, à côté des réglages communs de cet onglet | `PY` → `Année précédente` |
+
+Après la génération, poser le segment sur `TD_Calculs[Libellé]` ou
+`TD_Calculs_Branches[Libellé]`. Le nom des mesures et les colonnes `Calcul` et `Branche`
+ne changent pas.
+
+- Une case vide montre la valeur elle-même.
+- Le libellé d'un calcul suit sa valeur : si elle est renommée, il est à remplir de nouveau.
+- Deux valeurs d'une même table ne peuvent pas avoir le même libellé, parce que Power BI
+  refuserait le tri. Elles gardent alors leur valeur, et un avertissement le signale.
+
+Dans le config :
+
+```json
+"branches": { "YTD": { "label": "Cumulatif" } },
+"noBranch": { "label": "Période" },
+"fieldParameter": { "tdLabels": { "calculs": { "PY": "Année précédente" } } }
+```
+
+#### Ce qui compte comme valeur de branche
+
 Comptent comme valeurs de branche le hors branche (`Réel`) et chaque branche : avec YTD
 seul, il y en a deux.
 
