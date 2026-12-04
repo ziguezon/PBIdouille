@@ -29,7 +29,6 @@ import tempfile
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ["PBIDOUILLE_DEV"] = "1"          # l'onglet n'écrit qu'en édition dev
 FIT = Path(__file__).resolve().parent.parent
 PBI = FIT.parent / "PowerBI"
 if os.environ.get("PBIDOUILLE_PROJETS", "").strip():

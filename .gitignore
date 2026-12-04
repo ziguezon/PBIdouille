@@ -68,8 +68,7 @@ Thumbs.db
 # --- temporaires OneDrive ---
 .tmp.drive*/
 
-# --- édition dev : sa PRÉSENCE donne l'édition dev (cf. bidouille/core/edition.py).
-# Jamais versionné, jamais zippé : un dossier sans lui est en production.
+# --- ancien marqueur de l'édition dev : sans effet, il peut en rester ---
 .dev
 
 # --- anciens zips du dossier de travail ---

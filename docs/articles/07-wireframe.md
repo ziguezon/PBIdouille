@@ -2,10 +2,6 @@
 
 [Documentation](../README.md) › **Wireframe** · voir aussi [Rapport](04-rapport.md), [ChopChop](08-chopchop.md)
 
-> **Édition de développement seulement.** Cet onglet n'apparaît pas dans la version
-> partagée de PBIdouille. Il s'active avec un fichier `.dev` à côté de `app.py`, ou avec
-> la variable d'environnement `PBIDOUILLE_DEV=1`.
-
 L'onglet **Wireframe** dessine chaque page du rapport à l'échelle, et permet de déplacer,
 redimensionner, grouper, répartir et aligner les visuels sans ouvrir Power BI Desktop.
 

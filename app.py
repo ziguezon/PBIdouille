@@ -48,7 +48,7 @@ from core.journal import Journal  # noqa: E402
 from core.project import (Project, load_recents, push_recent,  # noqa: E402
                           reglages)
 from core.theme import TEXT_DIM, YELLOW, Separateur, apply_app_theme, curseur_attente  # noqa: E402
-from core import edition  # noqa: E402  (production / dev)
+from core import edition  # noqa: E402  (la version)
 
 import backup_restore as br  # noqa: E402  (rangement des sauvegardes)
 from tabs.tab_report import ReportTab  # noqa: E402
@@ -85,7 +85,7 @@ class BidouilleWindow(QMainWindow):
         self.resize(1340, 800)
         # la version (et « (dev) » hors production) dans le titre : la
         # première chose à demander quand quelqu'un signale un problème
-        self.setWindowTitle(APP_NAME + " " + edition.libelle())
+        self.setWindowTitle(APP_NAME + " " + edition.VERSION)
 
         # Le journal est construit AVANT les onglets : chacun le reçoit et
         # écrit dedans, aucun n'a plus sa propre bande de log en bas
@@ -214,12 +214,7 @@ class BidouilleWindow(QMainWindow):
         self.tab_radio = RadiographieTab(self.journal)
         self.tabs.addTab(self.tab_radio, "Radiographie 🩻")
         self.tab_wireframe = WireframeTab(self.journal)
-        # PRODUCTION : pas d'onglet Wireframe du tout — pas encore utilisable
-        # pour un usager (cf. core/edition.py). L'objet existe quand même : il
-        # ne lit rien tant qu'on ne lui donne pas de projet, et le reste de
-        # la fenêtre n'a pas à se demander s'il est là.
-        if edition.dev():
-            self.tabs.addTab(self.tab_wireframe, "Wireframe")
+        self.tabs.addTab(self.tab_wireframe, "Wireframe")
         self.tab_chopchop = ChopChopTab(self.journal)
         self.tabs.addTab(self.tab_chopchop, "ChopChop 🪓")
         v.addWidget(self.tabs, 1)
@@ -259,9 +254,8 @@ class BidouilleWindow(QMainWindow):
         # le lien de la fiche Excel ouvre la fenêtre SUR la page de l'Excel
         self.tab_report.ouvrir_reglages.connect(lambda: self._ouvrir_reglages("excel"))
 
-        self._tabs = [self.tab_config, self.tab_report, self.tab_radio, self.tab_chopchop]
-        if edition.dev():
-            self._tabs.insert(3, self.tab_wireframe)
+        self._tabs = [self.tab_config, self.tab_report, self.tab_radio,
+                      self.tab_wireframe, self.tab_chopchop]
         if charger_projet:
             self._load_initial_project()
         self._colonne_selon_la_vue()
@@ -468,7 +462,7 @@ class BidouilleWindow(QMainWindow):
                                    + str(project.model_dir or "Aucun modèle local") + "\n\nCliquer pour ouvrir un "
                                    "rapport récent ou un autre.")
         self.btn_sauvegardes.setEnabled(True)
-        self.setWindowTitle(APP_NAME + " " + edition.libelle() + " · " + project.name)
+        self.setWindowTitle(APP_NAME + " " + edition.VERSION + " · " + project.name)
         self._update_config_label()
         for t in self._tabs:
             t.set_project(project)

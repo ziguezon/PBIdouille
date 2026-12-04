@@ -25,7 +25,7 @@ dit où ranger les fichiers.
 | 5 | [Sources de données](articles/05-sources-de-donnees.md) | La vue Par source de la Radiographie : d'où vient chaque table, ce qui en dépend, ce qui manque sur ce poste |
 | 6 | [Radiographie 🩻](articles/06-radiographie.md) | Comprendre un rapport : ICP, visuels, filtres, colonnes |
 | 6.1 | [Lignage](articles/06-1-lignage.md) | Tout le rapport en un graphe, de la source et son connecteur jusqu'à la page |
-| 7 | [Wireframe](articles/07-wireframe.md) | Organiser les visuels d'une page (édition de développement) |
+| 7 | [Wireframe](articles/07-wireframe.md) | Organiser les visuels d'une page |
 | 8 | [ChopChop](articles/08-chopchop.md) | Repérer ce que plus rien n'utilise |
 
 ---
@@ -44,6 +44,9 @@ Tout se passe dans quatre onglets, qui travaillent sur le même rapport. **Mesur
 les variations de chaque ICP et les tables paramètre de champ. **Rapport** recopie le
 formatage d'un ICP vers les autres. **Radiographie** fait la carte d'un rapport, pour le
 comprendre, et dit d'où vient chaque table. **ChopChop** repère ce que plus rien n'utilise.
+
+Un cinquième onglet, [Wireframe](articles/07-wireframe.md), déplace et aligne les visuels d'une
+page. La diapo ne le montre pas encore.
 
 ### Avant de commencer
 

@@ -316,12 +316,8 @@ fen = application.BidouilleWindow()
 titres = [fen.tabs.tabText(i) for i in range(fen.tabs.count())]
 print("   onglets :", titres)
 check("Mesures en tete", titres[0] == "Mesures")
-# le Wireframe n'existe qu'en edition dev (cf. core/edition.py)
-_dev = application.edition.dev()
-attendus = (["Rapport", "Radiographie 🩻", "Wireframe", "ChopChop 🪓"]
-            if _dev else ["Rapport", "Radiographie 🩻", "ChopChop 🪓"])
 check("les autres suivent dans le meme ordre qu'avant",
-      titres[1:] == attendus)
+      titres[1:] == ["Rapport", "Radiographie 🩻", "Wireframe", "ChopChop 🪓"])
 check("« Enregistrer puis recharger » touche tous les onglets affiches",
       len(fen._tabs) == len(titres) and fen._tabs[0] is fen.tab_config)
 from qtpy.QtWidgets import QPushButton as _QPB                 # noqa: E402

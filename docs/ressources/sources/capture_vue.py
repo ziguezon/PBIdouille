@@ -31,7 +31,6 @@ for f in (NOM + ".pbip", "measures_config.json", "TD_Indicateurs.xlsx", "propaga
     if (PBI / f).exists():
         shutil.copy2(PBI / f, c / f)
 os.environ["PBIDOUILLE_PROJETS"] = str(c)
-os.environ["PBIDOUILLE_DEV"] = "1"
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_QPA_FONTDIR", "C:/Windows/Fonts")
 chemins.PROJETS = c

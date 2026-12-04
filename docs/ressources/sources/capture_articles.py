@@ -28,7 +28,6 @@ from pathlib import Path
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 os.environ.setdefault("QT_QPA_FONTDIR", "C:/Windows/Fonts")
-os.environ.pop("PBIDOUILLE_DEV", None)
 ICI = Path(__file__).resolve().parent
 OUTIL = ICI.parents[2]                               # PBIdouille/
 IMAGES = ICI.parent / "images"
@@ -39,8 +38,6 @@ import chemins                                       # noqa: E402
 from _fixture import ajouter_cibles, reglages_jetables   # noqa: E402
 
 reglages_jetables("capture_articles")
-from core import edition                             # noqa: E402
-edition.MARQUEUR_DEV = BASE / "pas_de_dev_ici"       # captures en PRODUCTION
 
 import generate_measures as gm                       # noqa: E402
 import openpyxl                                      # noqa: E402
