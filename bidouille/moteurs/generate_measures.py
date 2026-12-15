@@ -352,141 +352,112 @@ def format_symbol(sym) -> str:
     return escape_literal(sym)
 
 
-# « <<each ALLSELECTED({table})>> » : le fragment est répété une fois par table
-# de la portée du KPI, séparé par des virgules. C'est LE jeton générique — la
-# fonction DAX est écrite par toi, pas imposée par l'outil, donc ALL,
-# ALLSELECTED, REMOVEFILTERS, ALLEXCEPT, CROSSFILTER… tout passe.
-EACH_RE = re.compile(r"<<each\s+(.+?)>>", re.S)
-
-# tables citées par un DAX : 'weight obs'[weight] ou Table[col] — jamais une
-# simple référence de mesure [Weight] (rien devant le crochet).
-TABLE_IN_DAX_RE = re.compile(
-    r"'((?:[^']|'')+)'\s*\[|(?<![A-Za-z0-9_'\]])([A-Za-z_][A-Za-z0-9_]*)\s*\[")
-
-
-def tables_from_dax(dax) -> list:
-    """Tables citées par une expression DAX, dans l'ordre d'apparition et sans
-    doublon : « CALCULATE(SUM('weight obs'[weight]), 'dim_Date'[x]=1) » donne
-    ['weight obs', 'dim_Date']. Sert de portée par DÉFAUT quand rien n'est
-    déclaré pour ce KPI."""
-    if not dax:
-        return []
-    trouve = []
-    for m in TABLE_IN_DAX_RE.finditer(dax):
-        nom = (m.group(1) or m.group(2) or "").replace("''", "'")
-        if nom and nom not in trouve:
-            trouve.append(nom)
-    return trouve
-
-
-def expand_each(text, tables, sep=", "):
-    """Développe les « <<each …>> » de `text` : le fragment est répété pour
-    chaque table, avec {table} = la référence DAX ('steps') et {tableName} =
-    le nom nu (steps). Sans table, le jeton est LAISSÉ en place — process()
-    saute alors la mesure au lieu d'en écrire une bancale."""
-    if not text or "<<each" not in text:
-        return text
-    if not tables:
-        return text
-    refs = [dax_table_ref(x) for x in tables]
-
-    def repl(m):
-        frag = m.group(1).strip()
-        return sep.join(frag.replace("{table}", r)
-                            .replace("{tableName}", str(n))
-                        for r, n in zip(refs, tables))
-
-    return EACH_RE.sub(repl, text)
-
-
-def read_kpi_tables(spec, model_dir, default_xlsx, default_key, log=print) -> dict:
-    """{KPI: [tables]} — la portée de chaque KPI, lue dans UNE COLONNE de
-    l'Excel des indicateurs (TD_Indicateurs) :
-
-        "kpiTables": { "column": "tables" }
-
-    L'attribut vit ainsi avec LE RAPPORT. Le measures_config.json, lui, voyage
-    d'un rapport à l'autre : y écrire des noms de KPI le rendrait faux dès sa
-    réutilisation ailleurs — c'est pourquoi il ne retient que le nom de la
-    colonne, et rien de spécifique au rapport.
-
-    Une cellule liste les tables séparées par des virgules (ou des
-    points-virgules) : « steps, dim_Date ». Cellule vide = ce KPI n'a pas de
-    portée, donc pas la variation."""
-    if not isinstance(spec, dict):
-        return {}
-    col = spec.get("column")
-    if not col:
-        return {}
-    xlsx = Path(spec.get("xlsx") or default_xlsx)
-    if not xlsx.is_absolute():
-        xlsx = Path(model_dir).parent / xlsx
-    try:
-        brut = read_attribute_map(xlsx, spec.get("keyColumn") or default_key, col)
-    except SystemExit as e:
-        log(f"⚠ portée par ICP : {e}, colonne « {col} » ignorée.")
-        return {}
-    out = {}
-    for kpi, val in brut.items():
-        tables = [x.strip() for x in re.split(r"[;,]", str(val)) if x.strip()]
-        if tables:
-            out[kpi] = tables
-    return out
-
-
-def complete_kpi_tables(portees, existing, bases, actif, log=print) -> dict:
-    """Complète les portées manquantes en LISANT le DAX de la mesure de base :
-    « SUM('weight obs'[weight]) » donne la portée ['weight obs'].
-
-    Ne touche jamais à ce que la colonne de TD_Indicateurs a déclaré — celle-ci
-    reste la référence, la déduction ne sert qu'aux KPI qu'elle ne couvre pas.
-    Ce que la déduction trouve est écrit au journal : elle voit TOUTES les
-    tables citées, y compris une table de dates utilisée dans un filtre, ce qui
-    n'est pas toujours la portée voulue."""
-    if not actif:
-        return portees
-    out = dict(portees)
-    deduits = []
-    for b in bases:
-        if b in out:
-            continue
-        tables = tables_from_dax((existing.get(b) or {}).get("dax"))
-        if tables:
-            out[b] = tables
-            deduits.append(f"{b} -> {', '.join(tables)}")
-    if deduits:
-        log("Portée déduite du DAX (à vérifier) : " + " · ".join(deduits))
-    return out
-
-
 def dax_table_ref(name) -> str:
     """Référence DAX d'une table : toujours entre apostrophes — valide même
     pour un nom simple, et indispensable dès qu'il contient une espace."""
     return "'" + str(name).strip().replace("'", "''") + "'"
 
 
-def kpi_table_tokens(tables) -> dict:
-    """Jetons « portée » dérivés de la liste de tables d'UN KPI.
+# ---- l'« ICP choisi » : une mesure qui aiguille vers celle de chaque ICP ----
+#
+# Une règle de couleur qui ne vise aucune série (la colonne unique d'un
+# graphique combiné, que Desktop écrit « pour toutes les catégories ») ne peut
+# pas suivre le paramètre de champ : elle garde la mesure de l'ICP sur lequel
+# on l'a posée, et Power BI ignore une copie rattachée à une série précise
+# (vérifié dans Desktop). La seule règle qui marche est UNE règle, dont la
+# mesure change avec l'ICP choisi.
+#
+# Cette mesure ne RECALCULE rien : elle renvoie la mesure de l'ICP choisi,
+# telle que la variation l'a générée pour lui. Chaque ICP garde donc ses
+# propres réglages, à commencer par le SENS d'une couleur (<<direction>>), que
+# l'ancienne mesure Switch perdait : elle appliquait une seule formule à la
+# valeur du switch, donc un seul sens pour tous.
+CLE_ICP_CHOISI = "selectedKpiMeasure"     # la case de la variation
+ICP_CHOISI_DEFAUT = "ICP choisi"          # préfixe des noms, et du dossier
 
-    Résout le cas « parfois une table, parfois plusieurs » : ALL() ne prend
-    qu'une table à la fois, donc N tables donnent N filtres SÉPARÉS — la seule
-    forme correcte dans un CALCULATE. Le DAX de la variation s'écrit une fois,
-    pour 1 comme pour N tables :
+COLONNE_DAX_RE = re.compile(
+    r"^\s*(?:'((?:[^']|'')+)'|([A-Za-z_][\w.]*))\s*\[((?:[^\]]|\]\])+)\]\s*$")
+COLUMN_NAME_RE = re.compile(r"^\tcolumn\s+(?:'((?:[^']|'')+)'|([^\s=']+))")
 
-        CALCULATE({baseRef}, <<allTables>>)
-          1 table  -> CALCULATE([Weight], ALL('weight obs'))
-          2 tables -> CALCULATE([Steps], ALL('steps'), ALL('dim_Date'))
 
-    Liste vide -> aucun jeton : le <<...>> reste, et process() saute la mesure
-    en le disant (un KPI sans portée déclarée n'a pas cette variation)."""
-    refs = [dax_table_ref(x) for x in (tables or []) if str(x).strip()]
-    if not refs:
-        return {}
-    return {
-        "tables": ", ".join(refs),
-        "allTables": ", ".join("ALL(" + r + ")" for r in refs),
-        "removeFilters": ", ".join("REMOVEFILTERS(" + r + ")" for r in refs),
-    }
+def colonne_de_dax(ref):
+    """(table, colonne) d'une référence DAX « 'Table'[Colonne] » ou
+    « Table[Colonne] », sinon None."""
+    m = COLONNE_DAX_RE.match(str(ref or ""))
+    if not m:
+        return None
+    table = (m.group(1) or "").replace("''", "'") or m.group(2)
+    return table, m.group(3).replace("]]", "]")
+
+
+def colonne_existe(tables_dir, table, colonne) -> bool:
+    """La table `table` du modèle a-t-elle une colonne `colonne` ? À la casse
+    près, comme Power BI. Une référence vers une colonne absente rendrait le
+    modèle impossible à ouvrir : on vérifie avant d'écrire."""
+    for fichier in sorted(Path(tables_dir).glob("*.tmdl")):
+        texte = fichier.read_text(encoding="utf-8-sig")
+        nom = _first_group(TABLE_NAME_RE.search(texte)) or fichier.stem
+        if nom.casefold() != str(table).casefold():
+            continue
+        for ligne in texte.splitlines():
+            c = _first_group(COLUMN_NAME_RE.match(ligne))
+            if c and c.casefold() == str(colonne).casefold():
+                return True
+        return False
+    return False
+
+
+def colonnes_table(tables_dir, table) -> dict:
+    """{colonne: dataType} de la table `table` du modèle, dans l'ordre du
+    fichier ; vide si elle n'y est pas."""
+    for fichier in sorted(Path(tables_dir).glob("*.tmdl")):
+        texte = fichier.read_text(encoding="utf-8-sig")
+        nom = _first_group(TABLE_NAME_RE.search(texte)) or fichier.stem
+        if nom.casefold() != str(table).casefold():
+            continue
+        out, courante = {}, None
+        for ligne in texte.splitlines():
+            c = _first_group(COLUMN_NAME_RE.match(ligne))
+            if c:
+                courante, out[c] = c, ""
+            elif re.match(r"^\t\S", ligne):
+                courante = None              # un autre membre de la table
+            elif courante and ligne.startswith("\t\tdataType:"):
+                out[courante] = ligne.split(":", 1)[1].strip()
+        return out
+    return {}
+
+
+def dax_icp_choisi(colonnes, membres, libelles=None) -> tuple:
+    """(DAX, doublons) de la mesure qui renvoie, pour l'ICP choisi, SA mesure.
+
+    `colonnes` : les colonnes qui disent l'ICP choisi, dans l'ordre — la
+    première filtrée sur un seul ICP l'emporte (SELECTEDVALUE en cascade), ce
+    qui couvre un segment posé sur l'un OU l'autre des paramètres de champ.
+    `membres` : [(ICP, mesure, format)]. Chaque ICP se reconnaît à son nom, et
+    à ses libellés (`libelles`, ICP -> libellé ou liste de libellés) quand le
+    segment les montre. `doublons` : [(ICP, mesure)] écartées, l'ICP ayant déjà la sienne
+    (deux cibles d'un même ICP, par exemple)."""
+    libelles = libelles or {}
+    cas, vus, doublons, dans = [], set(), [], set()
+    for kpi, nom, _fmt in membres:
+        if kpi in dans:
+            doublons.append((kpi, nom))
+            continue
+        dans.add(kpi)
+        autres = libelles.get(kpi)
+        for cle in [kpi] + (autres if isinstance(autres, list) else [autres]):
+            cle = str(cle or "").strip()
+            if cle and cle.casefold() not in vus:
+                vus.add(cle.casefold())
+                cas.append(f'        "{dax_str(cle)}", {bracket(nom)},')
+    choix = "BLANK()"
+    for col in reversed(list(colonnes)):
+        choix = f"SELECTEDVALUE({col}, {choix})" if choix != "BLANK()" \
+            else f"SELECTEDVALUE({col})"
+    dax = ("VAR _icp = " + choix + "\nRETURN\n    SWITCH(_icp,\n"
+           + "\n".join(cas) + "\n        BLANK()\n    )")
+    return dax, doublons
 
 
 def resolve_format(fmt, base_fmt, symbols=None, fallback=DELTA_FALLBACK):
@@ -835,9 +806,14 @@ def param_table_file(table, expr, kpi_col, calc_col, branch_col, lineages) -> st
 # ajoutés plus tard entrent d'eux-mêmes dans chaque table, comme avant. Dans
 # excludeBranches, "" désigne les rangées hors branche.
 FP_TABLE_DEFAUT = {
-    "rows": "calcul",          # chaque rangée affiche : "calcul" | "kpi"
+    "rows": "calcul",          # chaque rangée affiche : "calcul" | "kpi" |
+                               # "kpi_calcul" (l'ICP puis son calcul)
     "baseRow": "calcul",       # (rows = calcul) la base affiche : "calcul" | "kpi"
+    "branchInDisplay": False,  # une rangée de branche nomme sa branche : « YTD »
+                               # au lieu d'un second « Réel », « YTD 7d avg »
     "kpiLabel": True,          # KPI affiché par son libellé (lookup), sinon le nom
+    "labelColumn": "",         # le libellé vient de cette colonne de la table de
+                               # correspondance ; "" = kpiLabelLookup.labelColumn
     "includeBase": True,       # la rangée de la mesure de base
     "includeTargets": True,    # les rangées des cibles
     "excludeKpis": [],
@@ -854,7 +830,7 @@ def _fp_liste(v) -> list:
 
 def fp_table_specs(fp) -> list:
     """Réglages normalisés de chaque table paramètre, dans l'ordre du config :
-    [{name, rows, baseRow, kpiLabel, includeBase, includeTargets,
+    [{name, rows, baseRow, kpiLabel, labelColumn, includeBase, includeTargets,
     excludeKpis, excludeVariations, excludeBranches}].
 
     `fieldParameter.tables` fait foi dès qu'il existe (une liste vide = aucune
@@ -890,14 +866,20 @@ def fp_table_specs(fp) -> list:
         s = dict(FP_TABLE_DEFAUT, includeBase=commun_base, kpiLabel=commun_lbl)
         s.update({k: t[k] for k in FP_TABLE_DEFAUT if k in t})
         s["name"] = nom
-        s["rows"] = "kpi" if s["rows"] == "kpi" else "calcul"
+        s["rows"] = s["rows"] if s["rows"] in ("kpi", "kpi_calcul") else "calcul"
         s["baseRow"] = "kpi" if s["baseRow"] == "kpi" else "calcul"
-        for k in ("kpiLabel", "includeBase", "includeTargets"):
+        for k in ("kpiLabel", "includeBase", "includeTargets", "branchInDisplay"):
             s[k] = bool(s[k])
+        s["labelColumn"] = str(s["labelColumn"] or "").strip()
         for k in ("excludeKpis", "excludeVariations", "excludeBranches"):
             s[k] = _fp_liste(s[k])
         out.append(s)
     return out
+
+
+def fp_montre_icp(spec) -> bool:
+    """Vrai si une rangée au moins de la table affiche l'ICP."""
+    return spec["rows"] != "calcul" or spec["baseRow"] == "kpi"
 
 
 def colonne_de_parametre(bloc):
@@ -994,6 +976,310 @@ def champs_tries(texte):
                   lambda x: x.group(1) + "\n\t\tsortByColumn: " + nom.group(1),
                   bloc, count=1, flags=re.M)
     return texte[:d2] + neuf + texte[f2:]
+
+
+# Les trois colonnes que PBIdouille ajoute aux rangées d'un paramètre de champ
+# (l'ICP, le calcul, la branche), dans l'ordre des rangées. Desktop ne crée
+# que Value1 à Value3 : sans déclaration, il nomme les suivantes Value4…6.
+VALEURS_ICP = ("Value4", "Value5", "Value6")
+COLONNE_TETE_RE = re.compile(r"\tcolumn[ \t]+('(?:[^']|'')+'|[^\s=]+)")
+
+
+def _nom_tmdl(brut):
+    return brut[1:-1].replace("''", "'") if brut.startswith("'") else brut
+
+
+def noms_colonnes(texte) -> set:
+    """Les noms des colonnes d'un .tmdl de table, en casefold."""
+    return {_nom_tmdl(m.group(1)).casefold()
+            for m in re.finditer(r"^" + COLONNE_TETE_RE.pattern, texte, re.M)}
+
+
+def colonnes_icp(texte, noms, utilisee=lambda _col: False):
+    """Le texte d'une table paramètre dont les colonnes Value4, Value5 et
+    Value6 portent les noms du config (`noms` : {"Value4": "Indicateur", …}).
+    Rend (texte, retouches, avertissements).
+
+    - Une colonne absente est DÉCLARÉE avec son nom : c'est le cas d'une
+      table créée dans Desktop, qui n'en connaît que trois. Sans ça, Desktop
+      les ajoutait au rechargement sous les noms Value4, Value5, Value6.
+    - Une colonne que Desktop a déjà ajoutée sous son nom par défaut
+      (« Value4 ») est RENOMMÉE, sauf si `utilisee(nom)` dit qu'un visuel,
+      une mesure ou une relation la cite : renommer casserait la référence.
+      Desktop, lui, renomme partout ; on le laisse faire et on le dit.
+    - Une colonne déjà nommée autrement est laissée telle quelle : c'est un
+      choix de l'utilisateur."""
+    membres = list(MEMBER_RE.finditer(texte))
+    presentes = {}            # "Value4" -> (début de l'en-tête, nom brut)
+    debut_partition = None
+    for i, m in enumerate(membres):
+        fin = membres[i + 1].start() if i + 1 < len(membres) else len(texte)
+        if m.group(1) == "partition" and debut_partition is None:
+            debut_partition = m.start()
+        if m.group(1) != "column":
+            continue
+        bloc = texte[m.start():fin]
+        src = re.search(r"^\t\tsourceColumn: \[(Value\d+)\][ \t]*$", bloc, re.M)
+        tete = COLONNE_TETE_RE.match(bloc)
+        if src and tete:
+            presentes[src.group(1)] = (m.start(), tete.group(1))
+    pris = noms_colonnes(texte)
+    retouches, avertissements = [], []
+    edits = []                # (position, longueur remplacée, texte)
+    a_declarer = []
+    for valeur in VALEURS_ICP:
+        voulu = noms.get(valeur)
+        if not voulu:
+            continue
+        if valeur in presentes:
+            pos, brut = presentes[valeur]
+            nom = _nom_tmdl(brut)
+            if nom.casefold() == voulu.casefold() or nom.casefold() != valeur.casefold():
+                continue          # déjà bon, ou nommée par l'utilisateur
+            if voulu.casefold() in pris:
+                avertissements.append(f"colonne {nom} non renommée en « {voulu} », "
+                                      "une autre colonne porte déjà ce nom")
+            elif utilisee(nom):
+                avertissements.append(f"colonne {nom} utilisée dans le rapport ou le "
+                                      f"modèle, à renommer « {voulu} » dans Desktop "
+                                      "(qui met les références à jour)")
+            else:
+                debut = texte.index(brut, pos)
+                edits.append((debut, len(brut), quote_tmdl(voulu)))
+                pris.add(voulu.casefold())
+                retouches.append(f"colonne {nom} renommée « {voulu} »")
+        elif voulu.casefold() in pris:
+            avertissements.append(f"colonne « {voulu} » non déclarée pour {valeur}, "
+                                  "une autre colonne porte déjà ce nom")
+        else:
+            a_declarer.append((valeur, voulu))
+            pris.add(voulu.casefold())
+    if a_declarer:
+        bloc = "".join(
+            "\tcolumn " + quote_tmdl(voulu) + "\n"
+            + "\t\tdataType: string\n"
+            + "\t\tlineageTag: " + str(uuid.uuid4()) + "\n"
+            + "\t\tsummarizeBy: none\n"
+            + "\t\tsourceColumn: [" + valeur + "]\n\n"
+            for valeur, voulu in a_declarer)
+        pos = debut_partition if debut_partition is not None else len(texte)
+        edits.append((pos, 0, bloc))
+        retouches.append("colonne" + ("s " if len(a_declarer) > 1 else " ")
+                         + ", ".join(v for _, v in a_declarer)
+                         + (" déclarées" if len(a_declarer) > 1 else " déclarée"))
+    for pos, longueur, neuf in sorted(edits, reverse=True):
+        texte = texte[:pos] + neuf + texte[pos + longueur:]
+    return texte, retouches, avertissements
+
+
+def _ref_tmdl_re(table, colonne):
+    """`Table.Colonne` d'une relation, quoté ou non, à la casse près."""
+    def nom(n):
+        return r"(?:'" + re.escape(n.replace("'", "''")) + r"'|" + re.escape(n) + r")"
+    return nom(table) + r"\." + nom(colonne)
+
+
+def colonne_citee(model_dir, table, colonne, project_dir=None) -> bool:
+    """Une colonne d'une table est-elle citée ailleurs : DAX ('T'[c]),
+    relation (T.c), tri (sortByColumn) ou visuel d'un rapport, à côté du
+    modèle ou dans le dossier du .pbip (`project_dir`) ? Prudent : un doute compte comme une citation, on ne renomme pas."""
+    model_dir = Path(model_dir)
+    t_dax = (r"(?:'" + re.escape(table.replace("'", "''")) + r"'|(?<![\w'])"
+             + re.escape(table) + r")\s*\[" + re.escape(colonne) + r"\]")
+    motifs = [re.compile(t_dax, re.I),
+              re.compile(r"^\t(?:from|to)Column:\s*" + _ref_tmdl_re(table, colonne)
+                         + r"\s*$", re.I | re.M)]
+    local = re.compile(r"^\t\t(?:sortByColumn|groupByColumn):\s*(?:'"
+                       + re.escape(colonne) + r"'|" + re.escape(colonne) + r")\s*$",
+                       re.I | re.M)
+    for f in (model_dir / "definition").rglob("*.tmdl"):
+        try:
+            t = f.read_text(encoding="utf-8-sig")
+        except OSError:
+            return True
+        if any(m.search(t) for m in motifs):
+            return True
+        nom = _first_group(TABLE_NAME_RE.search(t))
+        if nom and nom.casefold() == table.casefold() and local.search(t):
+            return True
+    entite = re.compile(r'"Entity"\s*:\s*"' + re.escape(table) + r'"', re.I)
+    propriete = re.compile(r'"Property"\s*:\s*"' + re.escape(colonne) + r'"', re.I)
+    query_ref = (table + "." + colonne).casefold()
+    dossiers = {model_dir.parent.resolve(), Path(project_dir or model_dir.parent).resolve()}
+    for rapport in (r for d in dossiers for r in d.glob("*.Report")):
+        for j in rapport.rglob("*.json"):
+            try:
+                t = j.read_text(encoding="utf-8-sig")
+            except OSError:
+                return True
+            if query_ref in t.casefold() or (entite.search(t) and propriete.search(t)):
+                return True
+    return False
+
+
+def relation_presente(rel_texte, table, colonne, autre_table) -> bool:
+    """La colonne a-t-elle déjà une relation, ou les deux tables en ont-elles
+    déjà une entre elles ? Dans les deux cas on n'en ajoute pas : une
+    deuxième relation entre les mêmes tables serait ambiguë."""
+    if re.search(r"^\t(?:from|to)Column:\s*" + _ref_tmdl_re(table, colonne) + r"\s*$",
+                 rel_texte, re.I | re.M):
+        return True
+    for bloc in re.split(r"(?m)^relationship\b", rel_texte)[1:]:
+        cotes = [_nom_tmdl(m.group(1)).casefold() for m in re.finditer(
+            r"^\t(?:from|to)Column:\s*('(?:[^']|'')+'|[^\s.']+)\.", bloc, re.M)]
+        if {table.casefold(), autre_table.casefold()} <= set(cotes):
+            return True
+    return False
+
+
+def bloc_relation(table, colonne, vers_table, vers_colonne) -> str:
+    """Une relation plusieurs-à-un, de la table paramètre vers une table TD
+    (ICP, calculs, branches) : TD filtre le paramètre, comme une relation créée dans Desktop."""
+    return ("relationship " + str(uuid.uuid4()) + "\n"
+            + "\tfromColumn: " + quote_tmdl(table) + "." + quote_tmdl(colonne) + "\n"
+            + "\ttoColumn: " + quote_tmdl(vers_table) + "." + quote_tmdl(vers_colonne)
+            + "\n\n")
+
+
+# Les tables TD_Calculs et TD_Calculs_Branches : une rangée par calcul (ou par
+# branche), triée, que toutes les tables paramètre partagent. Un seul segment
+# les filtre toutes, et dans l'ordre du config plutôt qu'alphabétique.
+# L'annotation dit qu'une table est à nous, même renommée dans Desktop : une
+# table faite à la main sous ce nom n'est jamais touchée.
+ANNOTATION_TD = "PBIdouille_Table"
+TD_CALCULS, TD_BRANCHES = "TD_Calculs", "TD_Calculs_Branches"
+ANNOT_TD_RE = re.compile(r"^\tannotation " + ANNOTATION_TD + r" = (\S+)[ \t]*$", re.M)
+
+
+def valeurs_distinctes(valeurs) -> list:
+    """Sans doublon, dans l'ordre. Power BI compare sans la casse ni les
+    espaces de fin, et le côté « un » d'une relation doit être unique."""
+    vues, out = set(), []
+    for v in valeurs:
+        cle = str(v).rstrip().casefold()
+        if cle and cle not in vues:
+            vues.add(cle)
+            out.append(v)
+    return out
+
+
+LIBELLE_TD = "Libellé"
+
+
+def libelles_td(valeurs, choisis) -> tuple:
+    """(libellés, refusés) : le libellé de chaque valeur, dans l'ordre. Sans
+    libellé choisi, la valeur elle-même. Deux valeurs ne peuvent pas avoir le
+    même : Power BI refuse de trier une colonne dont un texte a deux rangs.
+    Elles gardent alors leur valeur, et le libellé est dans `refusés`."""
+    choisis = choisis if isinstance(choisis, dict) else {}
+    out = [str(choisis.get(v) or "").strip() or v for v in valeurs]
+    refuses: list = []
+    while True:
+        groupes: dict = {}
+        for i, lib in enumerate(out):
+            groupes.setdefault(lib.rstrip().casefold(), []).append(i)
+        doubles = [g for g in groupes.values() if len(g) > 1]
+        if not doubles:
+            return out, refuses
+        for g in doubles:
+            refuses.append(out[g[0]])
+            for i in g:
+                out[i] = valeurs[i]
+
+
+def source_td(valeurs, libelles=None) -> str:
+    """Le DAX d'une table TD : {("YTD", 1, "Cumul annuel")}, indenté en TMDL."""
+    ind = "\t\t\t\t"
+    fins = ([""] * len(valeurs) if libelles is None
+            else [', "' + dax_str(lib) + '"' for lib in libelles])
+    return (ind + "{\n"
+            + ",\n".join(ind + '    ("' + dax_str(v) + '", ' + str(i) + fin + ")"
+                         for i, (v, fin) in enumerate(zip(valeurs, fins)))
+            + "\n" + ind + "}\n")
+
+
+def colonne_libelle(nom, ordre) -> str:
+    """La colonne [Value3] d'une table TD : ce qu'un segment affiche."""
+    return ("\tcolumn " + quote_tmdl(nom) + "\n"
+            + "\t\tdataType: string\n"
+            + "\t\tlineageTag: " + str(uuid.uuid4()) + "\n"
+            + "\t\tsummarizeBy: none\n"
+            + "\t\tsourceColumn: [Value3]\n"
+            + ("\t\tsortByColumn: " + quote_tmdl(ordre) + "\n" if ordre else "") + "\n")
+
+
+def td_table_file(table, colonne, valeurs, libelles) -> str:
+    """Fichier .tmdl complet d'une NOUVELLE table TD : sa colonne, le libellé
+    que montre un segment, et un ordre masqué qui trie les deux."""
+    ordre = "Ordre" if colonne.casefold() != "ordre" else "Rang"
+    lib = LIBELLE_TD if colonne.casefold() != LIBELLE_TD.casefold() else "Affichage"
+    return (
+        "table " + quote_tmdl(table) + "\n"
+        + "\tlineageTag: " + str(uuid.uuid4()) + "\n\n"
+        + "\tcolumn " + quote_tmdl(colonne) + "\n"
+        + "\t\tdataType: string\n"
+        + "\t\tlineageTag: " + str(uuid.uuid4()) + "\n"
+        + "\t\tsummarizeBy: none\n"
+        + "\t\tsourceColumn: [Value1]\n"
+        + "\t\tsortByColumn: " + ordre + "\n\n"
+        + colonne_libelle(lib, ordre)
+        + "\tcolumn " + ordre + "\n"
+        + "\t\tdataType: int64\n"
+        + "\t\tisHidden\n"
+        + "\t\tformatString: 0\n"
+        + "\t\tlineageTag: " + str(uuid.uuid4()) + "\n"
+        + "\t\tsummarizeBy: none\n"
+        + "\t\tsourceColumn: [Value2]\n\n"
+        + "\tpartition " + quote_tmdl(table) + " = calculated\n"
+        + "\t\tmode: import\n"
+        + "\t\tsource =\n" + source_td(valeurs, libelles) + "\n"
+        + "\tannotation " + ANNOTATION_TD + " = "
+        + ("calculs" if table == TD_CALCULS else "branches") + "\n\n")
+
+
+def td_a_jour(texte, valeurs, libelles):
+    """Le texte d'une table TD déjà générée, remis à jour : (texte, avis), ou
+    (None, None) si on ne la reconnaît pas. Une table d'avant les libellés
+    reçoit la colonne qui lui manque."""
+    src = SOURCE_BLOCK_RE.search(texte)
+    if not src or not colonne_de_valeur(texte, 1):
+        return None, None
+    ajout, avis = "", None
+    if not colonne_de_valeur(texte, 3):
+        if LIBELLE_TD.casefold() in noms_colonnes(texte):
+            libelles, avis = None, (f"une colonne « {LIBELLE_TD} » faite à la main est "
+                                    "déjà là, libellés non écrits")
+        else:
+            ajout = colonne_libelle(LIBELLE_TD, colonne_de_valeur(texte, 2))
+    neuf = texte[:src.start(2)] + source_td(valeurs, libelles) + texte[src.end(2):]
+    if ajout:
+        pos = re.search(r"^\tpartition\b", neuf, re.M).start()
+        neuf = neuf[:pos] + ajout + neuf[pos:]
+    return neuf, avis
+
+
+def tables_td(tables_dir) -> tuple:
+    """(les nôtres, tous les noms) : {"calculs": (fichier, nom, texte)}, et
+    les noms des tables du modèle en casefold."""
+    notres, noms = {}, set()
+    for f in sorted(Path(tables_dir).glob("*.tmdl")):
+        texte = f.read_text(encoding="utf-8-sig")
+        nom = _first_group(TABLE_NAME_RE.search(texte)) or f.stem
+        noms |= {nom.casefold(), f.stem.casefold()}
+        m = ANNOT_TD_RE.search(texte)
+        if m:
+            notres.setdefault(m.group(1), (f, nom, texte))
+    return notres, noms
+
+
+def colonne_de_valeur(texte, n):
+    """Le nom de la colonne [Value<n>] d'une table, ou None."""
+    for genre, bloc in split_members(texte):
+        if genre == "column" and re.search(
+                r"^\t\tsourceColumn: \[Value" + str(n) + r"\][ \t]*$", bloc, re.M):
+            tete = COLONNE_TETE_RE.match(bloc)
+            return _nom_tmdl(tete.group(1)) if tete else None
+    return None
 
 
 def libelle_calcul(vid, tpl, prefixe=""):
@@ -1166,9 +1452,8 @@ def indicateurs_xlsx(config, project_dir=None) -> dict:
     """Définition résolue de l'Excel des indicateurs :
     {path (absolu si project_dir donné), keyColumn, fillColumn, textColumn}.
 
-    `hardcodedAttributes.xlsx` / `.keyColumn` et `kpiTables.xlsx` / `.keyColumn`
-    restent acceptés comme SURCHARGES locales (configs existants), mais le
-    défaut vient d'ici."""
+    `hardcodedAttributes.xlsx` / `.keyColumn` restent acceptés comme SURCHARGES
+    locales (configs existants), mais le défaut vient d'ici."""
     spec = dict(INDICATEURS_DEFAUT)
     bloc = (config or {}).get("indicateursXlsx")
     if isinstance(bloc, dict):
@@ -1247,6 +1532,33 @@ def read_attribute_map(xlsx, key_col, attr_col) -> dict:
         if pd.notna(r[kl]) and str(r[kl]).strip() and pd.notna(r[al]):
             out[str(r[kl]).strip()] = _fmt_attr(r[al])
     return out
+
+
+def doublons_excel(xlsx, colonne):
+    """Les valeurs répétées d'une colonne de l'Excel, à la casse près (Power
+    BI compare ainsi les clés texte). None si on ne peut pas le savoir :
+    Excel absent ou illisible, ou colonne qu'il n'a pas (la table du modèle
+    vient alors d'ailleurs)."""
+    xlsx = Path(xlsx)
+    try:
+        lignes = _lignes_excel(xlsx) if xlsx.exists() else None
+    except Exception:                 # noqa: BLE001 : verrou, format, openpyxl absent
+        return None
+    if not lignes:
+        return None
+    entete = [str(h).strip().casefold() if h is not None else "" for h in lignes[0]]
+    if colonne.casefold() not in entete:
+        return None
+    i = entete.index(colonne.casefold())
+    vus, doublons = {}, []
+    for r in lignes[1:]:
+        v = str(r[i]).strip() if i < len(r) and r[i] is not None else ""
+        if not v:
+            continue
+        if v.casefold() in vus and v not in doublons:
+            doublons.append(v)
+        vus.setdefault(v.casefold(), v)
+    return doublons
 
 
 # --------------------------------- ordre des KPI dans les tables paramètre
@@ -1398,20 +1710,22 @@ def scan_cibles(model_dir, config) -> list:
 #
 #   « kpi » — un dossier par KPI, la base restant DEHORS ; dedans, toutes ses
 #   variations, et un dossier par branche qui porte la mesure de branche et
-#   ses variations :
+#   ses variations. Le « _ » devant le KPI groupe les dossiers : sans lui,
+#   Power BI les trie entre les mesures de base. Le « __ » de la branche la met
+#   en tête du dossier de l'ICP, comme par variation :
 #       _indicateurs\Weight
-#       _indicateurs\Weight\Weight 7d avg
-#       _indicateurs\Weight\YTD\Weight YTD
-#       _indicateurs\Weight\YTD\Weight YTD 7d avg
+#       _indicateurs\_Weight\Weight 7d avg
+#       _indicateurs\_Weight\__YTD\Weight YTD
+#       _indicateurs\_Weight\__YTD\Weight YTD 7d avg
 #
 # Les deux motifs des settings ne suffisent pas à dire « kpi » : une variation
 # EN BRANCHE prend le motif des variations avec le dossier de la branche pour
-# {baseFolder}, et {baseFolder}\{kpi} redescendrait d'un cran
-# (…\Weight\YTD\Weight). D'où un troisième motif, propre à chaque rangement.
+# {baseFolder}, et {baseFolder}\_{kpi} redescendrait d'un cran
+# (…\_Weight\__YTD\_Weight). D'où un troisième motif, propre à chaque rangement.
 RANGEMENTS = ("variation", "kpi")
 DOSSIERS_PAR_KPI = {
-    "variation": "{baseFolder}\\{kpi}",                 # Weight 7d avg
-    "branche": "{baseFolder}\\{kpi}\\{branch}",          # Weight YTD
+    "variation": "{baseFolder}\\_{kpi}",                 # Weight 7d avg
+    "branche": "{baseFolder}\\_{kpi}\\__{branch}",        # Weight YTD
     "variation_en_branche": "{baseFolder}",              # Weight YTD 7d avg
 }
 
@@ -1493,8 +1807,12 @@ def variations_de_branche(branch_id, bdef, variations) -> list:
 
 
 def generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print,
-             cache_excel=None) -> dict:
+             cache_excel=None, project_dir=None) -> dict:
     """Génère les mesures et les tables paramètre (cf. _generate).
+
+    `project_dir` : le dossier du .pbip, d'où part un chemin relatif vers
+    l'Excel des indicateurs. Le modèle peut être partagé et rangé ailleurs ;
+    sans lui, le dossier du modèle.
 
     `cache_excel` : un dict que l'appelant garde d'un appel à l'autre pour ne
     relire l'Excel des indicateurs que s'il a changé (cf. _lignes_excel)."""
@@ -1503,7 +1821,8 @@ def generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print,
     _CACHE_LIGNES = cache_excel
     try:
         return _generate(model_dir, config, dry_run=dry_run,
-                         remove_orphans=remove_orphans, log=log)
+                         remove_orphans=remove_orphans, log=log,
+                         project_dir=project_dir)
     finally:
         _CACHE_LIGNES = avant
 
@@ -1511,14 +1830,13 @@ def generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print,
 # les jetons {…} du DAX, dans l'ordre où on les présente
 JETONS_DAX = ("{base}", "{baseRef}", "{kpi}", "{kpiRef}", "{branch}", "{variation}",
               "{date}", "{deltaScale}", "{baseFormatString}")
-JETONS_PORTEE = ("<<tables>>", "<<allTables>>", "<<removeFilters>>",
-                 "<<each ALLSELECTED({table})>>")
 _VARIATION_SONDE = "⟦jetons⟧"
 ATTRIBUT_TOUJOURS_PROPOSE = "direction"
 _SEP_SONDE = "⟦|⟧"
 
 
-def apercu_jetons(model_dir, config, variation="", cache_excel=None) -> dict:
+def apercu_jetons(model_dir, config, variation="", cache_excel=None,
+                  project_dir=None) -> dict:
     """Ce que vaut chaque jeton, pour chaque KPI, cible et branche.
 
     Rien n'est recalculé ici : on ajoute à une COPIE du config des variations
@@ -1532,20 +1850,21 @@ def apercu_jetons(model_dir, config, variation="", cache_excel=None) -> dict:
 
     Rend {"bases": [{nom, mesure, kpi, branche, cible, valeurs}],
     "attributs": [{jeton, colonne, declare, absente, valeurs}],
-    "portee": [jetons], "colonnes": [en-têtes de l'Excel]}.
+    "colonnes": [en-têtes de l'Excel]}.
     `valeurs` : jeton -> texte, ou None si ce KPI n'a pas de valeur."""
     global _CACHE_LIGNES
     import copy
     model_dir = Path(model_dir)
+    project_dir = Path(project_dir or model_dir.parent)
     cfg = copy.deepcopy(config or {})
-    td = indicateurs_xlsx(cfg, model_dir.parent)
+    td = indicateurs_xlsx(cfg, project_dir)
     bloc = cfg.get("hardcodedAttributes")
     if not isinstance(bloc, dict):
         bloc = cfg["hardcodedAttributes"] = {}
     declares = dict(bloc.get("tokens") or {})
     xlsx = Path(bloc.get("xlsx") or td["path"])
     if not xlsx.is_absolute():
-        xlsx = model_dir.parent / xlsx
+        xlsx = project_dir / xlsx
     colonnes: list = []
     if xlsx.exists():
         avant = _CACHE_LIGNES
@@ -1559,7 +1878,6 @@ def apercu_jetons(model_dir, config, variation="", cache_excel=None) -> dict:
         finally:
             _CACHE_LIGNES = avant
     deja = {str(c).lower() for c in declares.values()}
-    portee = list(JETONS_PORTEE) if cfg.get("kpiTables") else []
     jetons = dict(declares)
     attributs = [{"jeton": "<<" + lab + ">>", "colonne": col, "declare": True,
                   "absente": False} for lab, col in declares.items()]
@@ -1593,7 +1911,7 @@ def apercu_jetons(model_dir, config, variation="", cache_excel=None) -> dict:
     variations[_VARIATION_SONDE] = dict(modele, namePattern="{base} " + _VARIATION_SONDE,
                                         dax=_SEP_SONDE.join(JETONS_DAX))
     sondes: dict = {}
-    for i, jeton in enumerate([a["jeton"] for a in attributs if not a["absente"]] + portee):
+    for i, jeton in enumerate(a["jeton"] for a in attributs if not a["absente"]):
         vid = f"{_VARIATION_SONDE} {i}"
         sondes[vid] = jeton
         variations[vid] = dict(modele, namePattern="{base} " + vid, dax=jeton)
@@ -1605,7 +1923,8 @@ def apercu_jetons(model_dir, config, variation="", cache_excel=None) -> dict:
     cfg["fieldParameter"] = {"enabled": False}      # sans objet ici
 
     st = generate(model_dir, cfg, dry_run=True, remove_orphans=False,
-                  log=lambda *a, **k: None, cache_excel=cache_excel)
+                  log=lambda *a, **k: None, cache_excel=cache_excel,
+                  project_dir=project_dir)
     arbre = {n["name"]: n for n in st.get("arbre") or []}
 
     def racine(nom):
@@ -1633,14 +1952,16 @@ def apercu_jetons(model_dir, config, variation="", cache_excel=None) -> dict:
         else:
             b["valeurs"][sondes[vid]] = n.get("dax")
     return {"bases": list(bases.values()), "attributs": attributs,
-            "portee": portee, "colonnes": colonnes}
+            "colonnes": colonnes}
 
 
-def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print) -> dict:
+def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print,
+              project_dir=None) -> dict:
     """Génère mesures + tables paramètre dans les TMDL de `model_dir`
     d'après `config` (dict du measures_config.json). Retourne les stats.
     dry_run / remove_orphans None = valeurs du config (settings)."""
     model_dir = Path(model_dir)
+    project_dir = Path(project_dir or model_dir.parent)
     tables_dir = model_dir / "definition" / "tables"
     if not tables_dir.exists():
         raise SystemExit(f"Modèle introuvable : {tables_dir}")
@@ -1674,16 +1995,40 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
     lkp_key   = lkp.get("keyColumn") or "mesure"
     lkp_lbl   = lkp.get("labelColumn") or "libelle_indicateur"
     lkp_key_ref = "'" + lkp_table.replace("'", "''") + "'" + bracket(lkp_key)
-    lkp_lbl_ref = "'" + lkp_table.replace("'", "''") + "'" + bracket(lkp_lbl)
     # Garde-fou : sans la table de correspondance dans le modèle, le
     # LOOKUPVALUE rendrait la table paramètre invalide. On retombe alors sur le
     # nom brut plutôt que de casser la génération.
     lkp_ok = (tables_dir / (lkp_table + ".tmdl")).exists()
-    if not lkp_ok and any(s_["kpiLabel"] and "kpi" in (s_["rows"], s_["baseRow"])
+    if not lkp_ok and any(s_["kpiLabel"] and fp_montre_icp(s_)
                           for s_ in fp_specs):
         log(f"⚠ table de correspondance « {lkp_table} » absente du modèle, "
             f"les tables paramètre afficheront le nom brut de l'ICP. "
             f"Corriger fieldParameter.kpiLabelLookup.table.")
+    # La colonne qui donne le libellé, table par table : la sienne, sinon la
+    # commune. Une colonne absente du modèle (ajoutée à l'Excel, pas encore
+    # actualisée dans Desktop) rendrait lui aussi la table invalide.
+    lkp_cols = colonnes_table(tables_dir, lkp_table) if lkp_ok else {}
+    lkp_par_casse = {c.casefold(): c for c in lkp_cols}
+
+    def colonne_libelle(spec) -> str:
+        """La colonne du modèle où `spec` lit ses libellés, "" = le nom brut."""
+        if not (spec["kpiLabel"] and lkp_ok):
+            return ""
+        return (lkp_par_casse.get(spec["labelColumn"].casefold())
+                or lkp_par_casse.get(lkp_lbl.casefold()) or "")
+
+    if lkp_ok:
+        for s_ in fp_specs:
+            voulue = s_["labelColumn"] or lkp_lbl
+            if not (s_["kpiLabel"] and fp_montre_icp(s_)) \
+                    or voulue.casefold() in lkp_par_casse:
+                continue
+            repli = colonne_libelle(s_)
+            log(f"⚠ table paramètre « {s_['name']} » : la colonne « {voulue} » est "
+                f"absente de « {lkp_table} » dans le modèle (actualiser la table "
+                "dans Power BI Desktop si elle vient d'être ajoutée à l'Excel), "
+                + (f"le libellé vient de « {repli} »." if repli else
+                   "l'ICP s'affiche par le nom de sa mesure."))
     fp_kpi_col    = fp.get("kpiColumn") or "Indicateur"
     fp_calc_col   = fp.get("calcColumn") or "Calcul"
     fp_base_lbl   = fp.get("baseLabel") or "Base"
@@ -1703,23 +2048,15 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
     # pour le KPI (lue dans l'Excel), au lieu d'un LOOKUPVALUE à l'exécution.
     hardcoded = config.get("hardcodedAttributes") or {}
     # Excel des indicateurs : défini UNE fois dans le config (cf. indicateurs_xlsx)
-    td = indicateurs_xlsx(config, model_dir.parent)
+    td = indicateurs_xlsx(config, project_dir)
     hc: dict = {}                 # label -> {clé KPI : valeur formatée}
     if hardcoded.get("tokens"):
         hx = Path(hardcoded.get("xlsx") or td["path"])
         if not hx.is_absolute():
-            hx = model_dir.parent / hx
+            hx = project_dir / hx
         hkey = hardcoded.get("keyColumn") or td["keyColumn"]
         for label, col in hardcoded["tokens"].items():
             hc[label] = read_attribute_map(hx, hkey, col)
-
-    # portée par KPI -> jetons <<tables>> / <<allTables>> / <<removeFilters>>.
-    # Source à privilégier : une colonne de TD_Indicateurs (cf. read_kpi_tables)
-    kpi_tables = read_kpi_tables(
-        config.get("kpiTables"), model_dir, td["path"], td["keyColumn"], log)
-    if kpi_tables:
-        log(f"Portée par ICP : {len(kpi_tables)} ICP avec des tables déclarées.")
-    kpi_tables_auto = bool((config.get("kpiTables") or {}).get("fromMeasureDax"))
 
 
     def branch_variation_ids(branch_id, bdef):
@@ -1758,12 +2095,9 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
         raise SystemExit(f"Aucune mesure de base dans '{source_table}' "
                          f"(dossier '{source_folder}').")
 
-    # portées manquantes : déduites du DAX des bases si l'option est active
-    kpi_tables = complete_kpi_tables(kpi_tables, mesures_source, bases,
-                                     kpi_tables_auto, log)
-
     # ---- compute : les specs de toutes les mesures générées ------------------
     created, updated, unchanged, skipped, removed = [], [], [], [], []
+    orphans = []             # orphelines laissées dans le modèle
     preserved_names = set()  # mesures demandées, conservées sans écrasement
     planned: dict = {}       # tag -> spec {name, dax, fmt, folder, desc, data_cat}
     planned_names: dict = {} # nom de mesure -> tag propriétaire (dédup par NOM)
@@ -1782,6 +2116,15 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
     # suppose PAS « <KPI> <branche> », car le namePattern d'une branche est
     # librement configurable (« {base} cumul », « YTD {base} »…).
     kpi_branch_ref: dict = {}
+    # les mesures que l'« ICP choisi » aiguillera (cf. plus bas) :
+    # (variation, Calcul, branche) -> [(ICP, nom de sa mesure, format)]
+    pour_icp_choisi: dict = {}
+
+    def noter_pour_icp_choisi(vid, tpl, calcul, branch_id, kpi_lbl, name, fmt):
+        if (tpl.get(CLE_ICP_CHOISI) and calcul is not None and kpi_lbl
+                and vid not in branches):
+            pour_icp_choisi.setdefault((vid, calcul, branch_id or ""), []).append(
+                (kpi_lbl, name, fmt))
 
     def process(base_name, base_fmt, base_folder, kpi_lbl, vid, tpl,
                 fp_label, fp_branch, pass_folder_pattern, branch_id, fp_group=2,
@@ -1832,14 +2175,6 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
                   .replace("{variation}", vid)
                   .replace("{deltaScale}", delta_scale)
                   .replace("{baseFormatString}", chaine_dax(base_fmt)))
-            # portée par KPI (config, pas Excel) : les cibles héritent de celle
-            # de LEUR KPI, puisque kpi_lbl vaut le KPI même pour « Weight cible »
-            portee = kpi_tables.get(kpi_lbl)
-            for label, v in kpi_table_tokens(portee).items():
-                s = s.replace("<<" + label + ">>", v)
-            # jeton générique : la fonction DAX vient de TOI, on ne fait que la
-            # répéter par table (<<each ALLSELECTED({table})>>)
-            s = expand_each(s, portee)
             return s
 
         name = expand(tpl.get("namePattern"))
@@ -1921,6 +2256,8 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
         if prev is not None and not overwrite:
             preserved_names.add(name)
             skipped.append(name)
+            noter_pour_icp_choisi(vid, tpl, fp_label, branch_id, kpi_lbl, name,
+                                  prev["format"])
             return (name, prev["format"], prev["folder"])
 
         # dédup par NOM : dans le modèle les noms de mesures sont UNIQUES.
@@ -1941,6 +2278,7 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
             "desc": desc, "data_cat": tpl.get("dataCategory") or None,
         }
         planned_names[name] = tag
+        noter_pour_icp_choisi(vid, tpl, fp_label, branch_id, kpi_lbl, name, fmt)
         arbre[name] = {"name": name, "parent": base_name,
                        "type": "branche" if branch_id == vid else "variation",
                        "kpi": kpi_lbl, "variation": vid,
@@ -2178,6 +2516,96 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
         log(f"Branches : {n_wrap} mesure(s) ENVELOPPENT leur variation Réel "
             "(au lieu d'en recopier la logique).")
 
+    # -- 3e passe : les mesures « ICP choisi » ----------------------------------
+    if pour_icp_choisi:
+        reglage = config.get("selectedKpi") or {}
+        prefixe = str(reglage.get("prefix") or "").strip() or ICP_CHOISI_DEFAUT
+        dossier = str(reglage.get("displayFolder") or "").strip() or "_" + prefixe
+        demandees = [str(c).strip() for c in (reglage.get("columns") or [])
+                     if str(c).strip()]
+        if not demandees:
+            # défaut : la colonne ICP de chaque table paramètre générée
+            demandees = [dax_table_ref(s_["name"]) + bracket(fp_kpi_col)
+                         for s_ in fp_specs]
+        nouvelles = {s_["name"].casefold(): {fp_kpi_col.casefold()} for s_ in fp_specs}
+        colonnes = []
+        for ref in demandees:
+            pos = colonne_de_dax(ref)
+            if pos is None:
+                log(f"⚠ ICP choisi : « {ref} » n'est pas une colonne DAX "
+                    "('Table'[Colonne]), ignorée.")
+            elif not (colonne_existe(tables_dir, *pos)
+                      or pos[1].casefold() in nouvelles.get(pos[0].casefold(), ())):
+                log(f"⚠ ICP choisi : la colonne {ref} est introuvable dans le "
+                    "modèle, ignorée.")
+            else:
+                colonnes.append(dax_table_ref(pos[0]) + bracket(pos[1]))
+        # un segment peut montrer le libellé commun, ou toute colonne de la
+        # table de correspondance citée dans les réglages
+        citees = [colonne_de_dax(c) for c in colonnes]
+        libelles_icp: dict = {}
+        for col in dict.fromkeys([lkp_lbl] + [
+                c for t_, c in citees if t_.casefold() == lkp_table.casefold()]):
+            try:
+                for k, v in read_attribute_map(td["path"], lkp_key, col).items():
+                    libelles_icp.setdefault(k, []).append(v)
+            except (SystemExit, Exception):
+                continue
+        captee = match_kpi(prefixe + " x", sorted(bases, key=len, reverse=True))
+        if not colonnes:
+            log("⚠ ICP choisi : aucune colonne ne dit quel ICP est choisi (ni "
+                "table paramètre générée, ni colonne valide dans ⚙ Réglages), "
+                "aucune mesure « " + prefixe + " » générée.")
+        elif captee:
+            log(f"⚠ ICP choisi : le préfixe « {prefixe} » commence par l'ICP "
+                f"« {captee} », ses mesures seraient prises pour les siennes. "
+                "Choisir un autre préfixe dans ⚙ Réglages.")
+        else:
+            for (vid, calcul, branch_id), membres in pour_icp_choisi.items():
+                name = " ".join(x for x in (prefixe, calcul, branch_id) if x)
+                dax, doublons = dax_icp_choisi(colonnes, membres, libelles_icp)
+                for kpi_d, nom_d in doublons:
+                    log(f"⚠ « {name} » : « {nom_d} » écartée, l'ICP « {kpi_d} » "
+                        "a déjà sa mesure dans l'aiguillage.")
+                formats = {f for _k, _n, f in membres}
+                fmt = formats.pop() if len(formats) == 1 else None
+                desc = (f"{calcul}" + (f" {branch_id}" if branch_id else "")
+                        + " de l'ICP choisi : renvoie la mesure de cet ICP, qui garde "
+                        "ses propres réglages (le sens d'une couleur, par exemple).")
+                tag = name + "|" + vid
+                cle = name.casefold()
+                proprietaire = proprietaires.get(cle)
+                if proprietaire and proprietaire != (target_table, name):
+                    log(f"⚠ '{name}' existe déjà dans '{proprietaire[0]}', ignorée : "
+                        "un nom de mesure est unique dans tout le modèle.")
+                    skipped.append(name)
+                    continue
+                prev = existing.get(name)
+                if prev is not None and not prev["annotation"]:
+                    log(f"⚠ '{name}' existe mais n'est pas générée, ignorée.")
+                    skipped.append(name)
+                    continue
+                if name in planned_names:
+                    log(f"⚠ « {name} » porte le nom d'une mesure déjà générée, ignorée.")
+                    continue
+                proprietaires[cle] = (target_table, name)
+                if prev is not None and not overwrite:
+                    preserved_names.add(name)
+                    skipped.append(name)
+                    continue
+                planned[tag] = {"name": name, "dax": dax, "fmt": fmt,
+                                "folder": dossier, "desc": desc, "data_cat": None}
+                planned_names[name] = tag
+                arbre[name] = {"name": name, "parent": None, "type": "aiguillage",
+                               "kpi": None, "variation": vid,
+                               "branche": branch_id or None,
+                               "cible": False, "dax": dax, "format": fmt,
+                               "dossier": dossier, "description": desc,
+                               "dataCategory": None, "enveloppe": False,
+                               "membres": [n for _k, n, _f in membres]}
+            log(f"ICP choisi : {len(pour_icp_choisi)} mesure(s) d'aiguillage, "
+                "selon " + ", puis ".join(colonnes) + ".")
+
     # ---- classement des specs vs l'existant ----------------------------------
     def normalized(block_text):
         """Bloc sans lineageTag ni espaces de fin (comparaison « inchangée »)."""
@@ -2214,7 +2642,7 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
                 if remove_orphans:
                     removed.append(info["name"])
                     continue          # orpheline supprimée
-                # orpheline conservée telle quelle
+                orphans.append(info["name"])     # conservée telle quelle
         kept.append([kind, ctext])
 
     # insertion : après la dernière mesure conservée, sinon avant la 1re partition
@@ -2240,6 +2668,7 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
     # -> Paramètres de champ) : [{name, rows, rangees, etat}], une rangée =
     # {affichage, libelle?, mesure, ordre, indicateur, calcul, branche}
     fp_detail: list = []
+    td_valeurs: dict = {}     # {"calculs": [...], "branches": [...]} : à libeller
     if fp_specs and fp_rows:
         # ordre des KPI : la colonne d'ordre de TD_Indicateurs si elle est
         # configurée, sinon le tri alphabétique de Power BI
@@ -2251,10 +2680,42 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
         # l'identique dans toutes les branches (l'ancien tri par ordre
         # d'insertion plaçait la cible différemment selon la branche). `i`
         # départage de façon stable.
+        rang_calcul: dict = {}     # calcul -> sa première clé de tri
+        for r in fp_rows:
+            rang_calcul[r[4]] = min(rang_calcul.get(r[4], r[2]), r[2])
         order_idx = sorted(range(len(fp_rows)),
                            key=lambda i: (kpi_order[fp_rows[i][3]], fp_rows[i][2], i))
         for rank, i in enumerate(order_idx):
             fp_rows[i][2] = rank
+
+        def morceaux(spec, r) -> list:
+            """Ce qu'affiche la rangée `r` de `spec`, morceau par morceau :
+            [("icp", "")] pour le nom de l'ICP, [("txt", texte)] sinon ; ils
+            se lisent séparés d'une espace.
+
+            rows = « kpi » : l'ICP. « kpi_calcul » : l'ICP puis le calcul
+            (« Sleep », « Sleep An - 1 »), la base n'affichant que l'ICP.
+            « calcul » : le calcul, ou l'ICP sur la rangée de base si
+            baseRow = « kpi ». branchInDisplay glisse le nom de la branche
+            (son libellé s'il en a un) après l'ICP ou devant le calcul, et
+            remplace le « Réel » de la base d'une branche : deux branches
+            dans une même table ne donnent plus deux « Réel »."""
+            disp0, calc, vid, cible, bcle = r[0], r[4], r[6], r[7], r[9]
+            base = vid is None and not cible
+            branche = []
+            if spec["branchInDisplay"] and bcle:
+                d = branches.get(bcle)
+                lib = str(d.get("label") or "").strip() if isinstance(d, dict) else ""
+                branche = [("txt", lib or bcle)]
+            if spec["rows"] == "kpi":
+                return [("icp", "")] + branche
+            if spec["rows"] == "kpi_calcul":
+                return [("icp", "")] + branche + ([] if base else [("txt", disp0)])
+            if spec["baseRow"] == "kpi" and calc == fp_base_lbl:
+                return [("icp", "")] + branche
+            if branche and base:
+                return branche
+            return branche + [("txt", disp0)]
 
         def build_expr(spec, rows):
             """Le DAX de la table `spec`. rows = « kpi » : chaque rangée affiche
@@ -2262,22 +2723,46 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
             baseRow = « kpi » : seule la rangée de BASE l'affiche, les
             variations gardant le nom du calcul. Le KPI s'affiche par son
             libellé (LOOKUPVALUE) si kpiLabel et que la table de
-            correspondance existe, sinon par le nom de sa mesure."""
+            correspondance existe, sinon par le nom de sa mesure.
+
+            Une colonne choisie pour la table (labelColumn) peut être remplie
+            en partie (un nom court pour quelques ICP) : une case vide y
+            retombe sur le nom de la mesure. Une colonne qui n'est pas du
+            texte est convertie, l'affichage étant une colonne texte."""
             par_kpi = spec["rows"] == "kpi"
+            col_lbl = colonne_libelle(spec)
+            lbl_ref = "'" + lkp_table.replace("'", "''") + "'" + bracket(col_lbl)
             lines = []
             for r in rows:
                 disp0, ref, order, kpi, calc, branch = r[:6]
                 if par_kpi:
                     order = kpi_order[kpi]
-                montre_kpi = par_kpi or (spec["baseRow"] == "kpi"
-                                         and calc == fp_base_lbl)
-                if montre_kpi and spec["kpiLabel"] and lkp_ok:
-                    disp = ("LOOKUPVALUE(" + lkp_lbl_ref + ", " + lkp_key_ref
-                            + ', "' + dax_str(kpi) + '")')
-                elif montre_kpi:
-                    disp = '"' + dax_str(kpi) + '"'
+                if col_lbl:
+                    nom_icp = ("LOOKUPVALUE(" + lbl_ref + ", " + lkp_key_ref
+                               + ', "' + dax_str(kpi) + '")')
+                    if spec["labelColumn"]:
+                        nom_icp = "COALESCE(" + nom_icp + ', "' + dax_str(kpi) + '")'
+                        if lkp_cols[col_lbl] not in ("string", ""):
+                            nom_icp += ' & ""'
                 else:
-                    disp = '"' + dax_str(disp0) + '"'
+                    nom_icp = None            # le nom de la mesure : du texte
+                # les textes voisins fusionnent en une chaîne ; l'ICP seul
+                # donne exactement le DAX d'avant
+                pieces, tampon = [], []
+                for genre, texte in morceaux(spec, r):
+                    if genre == "icp" and nom_icp is None:
+                        tampon.append(kpi)
+                    elif genre == "icp":
+                        if tampon:
+                            pieces.append('"' + dax_str(" ".join(tampon) + " ") + '"')
+                            tampon = []
+                        pieces.append(nom_icp)
+                    else:
+                        tampon.append(texte)
+                if tampon:
+                    pieces.append('"' + dax_str((" " if pieces else "")
+                                                + " ".join(tampon)) + '"')
+                disp = " & ".join(pieces)
                 lines.append('    (' + disp + ", NAMEOF(" + ref + "), " + str(order)
                              + ', "' + dax_str(kpi) + '", "' + dax_str(calc)
                              + '", "' + dax_str(branch) + '")')
@@ -2286,33 +2771,35 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
         # les libellés que le LOOKUPVALUE trouvera, lus dans l'Excel des
         # indicateurs quand il porte la colonne (sinon l'aperçu dit « libellé
         # de Weight » : la valeur n'existe qu'au rafraîchissement)
-        libelles: dict = {}
-        if lkp_ok and any(s_["kpiLabel"] and "kpi" in (s_["rows"], s_["baseRow"])
-                          for s_ in fp_specs):
-            try:
-                libelles = read_attribute_map(td["path"], lkp_key, lkp_lbl)
-            except (SystemExit, Exception):
-                libelles = {}
+        libelles_par_col: dict = {}        # colonne -> {ICP: libellé}
+
+        def libelles_de(col) -> dict:
+            if col not in libelles_par_col:
+                try:
+                    libelles_par_col[col] = read_attribute_map(td["path"], lkp_key, col)
+                except (SystemExit, Exception):
+                    libelles_par_col[col] = {}
+            return libelles_par_col[col]
 
         def decrire(spec, rows):
             """Les rangées de `spec` pour l'aperçu : la MÊME logique
             d'affichage que build_expr, en texte lisible, triées par ordre."""
             par_kpi = spec["rows"] == "kpi"
+            col_lbl = colonne_libelle(spec)
+            libelles = (libelles_de(col_lbl) if col_lbl
+                        and fp_montre_icp(spec) else {})
             out = []
             for r in rows:
                 disp0, ref, order, kpi, calc, branch = r[:6]
                 if par_kpi:
                     order = kpi_order[kpi]
-                montre_kpi = par_kpi or (spec["baseRow"] == "kpi"
-                                         and calc == fp_base_lbl)
-                libelle = bool(montre_kpi and spec["kpiLabel"] and lkp_ok)
-                if libelle:
-                    disp = libelles.get(kpi) or kpi
-                elif montre_kpi:
-                    disp = kpi
-                else:
-                    disp = disp0
+                m = morceaux(spec, r)
+                montre_kpi = any(g == "icp" for g, _t in m)
+                libelle = bool(montre_kpi and col_lbl)
+                nom_icp = (libelles.get(kpi) or kpi) if libelle else kpi
+                disp = " ".join(nom_icp if g == "icp" else t for g, t in m)
                 out.append({"affichage": disp, "libelle": libelle,
+                            "nom_icp": nom_icp if libelle else "",
                             "libelle_trouve": bool(libelle and libelles.get(kpi)),
                             "mesure": ref[1:-1] if ref.startswith("[") else ref,
                             "ordre": order, "indicateur": kpi, "calcul": calc,
@@ -2326,6 +2813,18 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
             fp_detail.append({"name": spec["name"], "rows": spec["rows"],
                               "rangees": decrire(spec, rows),
                               "etat": "vide" if not rows else ""})
+            # deux ICP sous un même libellé ne font qu'un dans le segment
+            sous: dict = {}
+            for x in fp_detail[-1]["rangees"]:
+                if x["libelle_trouve"]:
+                    sous.setdefault(x["nom_icp"].casefold(), {})[x["indicateur"]] = \
+                        x["nom_icp"]
+            for noms in sous.values():
+                if len(noms) > 1:
+                    fp_statuses.append(
+                        f"⚠ {spec['name']} : le même libellé « "
+                        + next(iter(noms.values())) + " » pour " + ", ".join(noms)
+                        + ", le segment ne les distinguera pas")
             if not rows:
                 # {} n'est pas une table DAX valide : on n'y touche pas
                 fp_statuses.append(f"⚠ {spec['name']} : aucune rangée après ses "
@@ -2361,6 +2860,9 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
         # impossible et deux tables homonymes arrêtent tout, parce que c'est
         # alors le config ou le modèle lui-même qui est faux.
         etats_fp: dict = {}
+        textes_fp: dict = {}      # table -> son texte après génération
+        noms_icp = dict(zip(VALEURS_ICP, (fp_kpi_col, fp_calc_col, fp_branch_col)))
+        relier = bool(fp.get("relateKpiColumn", True))
         for tname, expr, n_rows in targets:
             if Path(tname).name != tname or tname in (".", ".."):
                 raise SystemExit(f"Nom de table paramètre invalide : « {tname} ».")
@@ -2389,7 +2891,17 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
                 avec_tri = champs_tries(avec_ordre)
                 if avec_tri != avec_ordre:
                     retouches.append("champs triés par l'ordre")
-                new_ttext = avec_tri
+                # une table créée dans Desktop ne connaît que Value1 à
+                # Value3 : ses colonnes ICP, Calcul et Branche sont déclarées
+                # (ou renommées) avec les noms du config
+                new_ttext, nommees, refus = colonnes_icp(
+                    avec_tri, noms_icp,
+                    lambda col, t=tname: colonne_citee(
+                        model_dir, t, col, project_dir))
+                retouches += nommees
+                for r in refus:
+                    fp_statuses.append(f"⚠ {tname} : {r}")
+                textes_fp[tname] = new_ttext
                 if new_ttext != ttext:
                     fp_writes.append((tpath, new_ttext))
                     fp_statuses.append(f"{tname} : expression mise à jour ({n_rows} rangées)"
@@ -2403,9 +2915,123 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
                 content = param_table_file(tname, expr, fp_kpi_col, fp_calc_col,
                                            fp_branch_col, {})
                 fp_writes.append((tpath, content))
+                textes_fp[tname] = content
                 model_refs_needed.append(tname)
-                fp_statuses.append(f"{tname} : CRÉÉE ({n_rows} rangées). Penser à la "
-                                   f"relation TD → {fp_kpi_col} à créer une fois dans Desktop)")
+                fp_statuses.append(f"{tname} : CRÉÉE ({n_rows} rangées)"
+                                   + ("" if relier else
+                                      f". Penser à la relation TD → {fp_kpi_col}, "
+                                      "à créer une fois dans Desktop"))
+
+        # La colonne ICP de chaque table paramètre reliée à la table des
+        # ICP (celle des libellés) : un segment ou un filtre sur TD filtre
+        # alors le paramètre. Seulement là où il n'y a encore rien : une
+        # relation posée à la main, même vers une autre table, est gardée.
+        rel_path = model_dir / "definition" / "relationships.tmdl"
+        rel_texte = (rel_path.read_text(encoding="utf-8-sig")
+                     if rel_path.exists() else "")
+        ajouts: list = []          # les relations à ajouter
+        if relier and textes_fp:
+            # une clé répétée : Power BI refuserait la relation au
+            # rechargement (le côté « un » doit être unique)
+            doublons = doublons_excel(td["path"], lkp_key)
+            if not colonne_existe(tables_dir, lkp_table, lkp_key):
+                fp_statuses.append(
+                    f"⚠ relations non créées : la colonne {lkp_table}[{lkp_key}] "
+                    "est absente du modèle (Réglages communs → Libellés)")
+            elif doublons:
+                fp_statuses.append(
+                    f"⚠ relations non créées : la colonne {lkp_key} de "
+                    f"{Path(td['path']).name} a des doublons ("
+                    + ", ".join(doublons[:5]) + (", …" if len(doublons) > 5 else "")
+                    + "), Power BI refuserait la relation")
+            else:
+                for tname, texte_fp in textes_fp.items():
+                    if tname.casefold() == lkp_table.casefold():
+                        continue
+                    if fp_kpi_col.casefold() not in noms_colonnes(texte_fp):
+                        continue      # colonne pas encore renommée : plus tard
+                    if relation_presente(rel_texte + "".join(ajouts), tname,
+                                         fp_kpi_col, lkp_table):
+                        continue
+                    ajouts.append(bloc_relation(tname, fp_kpi_col, lkp_table, lkp_key))
+                    fp_statuses.append(f"{tname} : relation {fp_kpi_col} → "
+                                       f"{lkp_table}[{lkp_key}] créée")
+
+        # TD_Calculs et TD_Calculs_Branches, reliées aux colonnes Calcul et
+        # Branche de chaque table paramètre (cf. td_table_file)
+        if fp.get("calcTables", True) and textes_fp:
+            gardees = [r for s_ in fp_specs if s_["name"] in textes_fp
+                       for r in fp_rows_pour(s_, fp_rows)]
+            calculs = valeurs_distinctes(sorted(
+                dict.fromkeys(r[4] for r in gardees), key=rang_calcul.get))
+            # le hors-branche d'abord, puis les branches dans l'ordre du config
+            rang_br = {b: i for i, b in enumerate(branches, 1)}
+            brs = valeurs_distinctes(sorted(
+                dict.fromkeys(r[5] for r in gardees),
+                key=lambda b: 0 if b == fp_nobranch else rang_br.get(b, len(rang_br) + 1)))
+            notres, noms_tables = tables_td(tables_dir)
+            noms_tables |= {n.casefold() for n in textes_fp}
+            # les calculs : fieldParameter.tdLabels ; les branches : le
+            # « label » de chacune, réglé avec elle (⚙ Réglages → Branches)
+            choisis = fp.get("tdLabels")
+            choisis = {"calculs": (choisis or {}).get("calculs")
+                       if isinstance(choisis, dict) else None,
+                       "branches": {b: d.get("label") for b, d in branches.items()
+                                    if isinstance(d, dict) and d.get("label")}}
+            # le hors-branche (« Réel ») n'est pas une branche : son nom au
+            # segment est à part, `noBranch.label`, hors de fieldParameter
+            # (y écrire activerait les tables paramètre d'un config sans elles)
+            hors = config.get("noBranch")
+            if isinstance(hors, dict) and str(hors.get("label") or "").strip():
+                choisis["branches"].setdefault(fp_nobranch, str(hors["label"]))
+            for role, td_nom, td_col, valeurs in (
+                    ("calculs", TD_CALCULS, fp_calc_col, calculs),
+                    ("branches", TD_BRANCHES, fp_branch_col, brs)):
+                libres = [n for n, texte_fp in textes_fp.items()
+                          if td_col.casefold() in noms_colonnes(texte_fp)]
+                deja = role in notres
+                if not deja and role == "branches" and len(valeurs) < 2:
+                    continue              # un seul choix : rien à trancher
+                td_valeurs[role] = list(valeurs)
+                libelles, refuses = libelles_td(valeurs, choisis.get(role))
+                for lib in refuses:
+                    fp_statuses.append(f"⚠ paramètre, {td_nom} : le libellé « {lib} » sert "
+                                       "deux fois, la valeur est affichée à la place")
+                if deja:
+                    td_path, td_nom, td_texte = notres[role]
+                    cle = colonne_de_valeur(td_texte, 1)
+                    neuf, avis_td = td_a_jour(td_texte, valeurs, libelles)
+                    if neuf is None:
+                        fp_statuses.append(f"⚠ {td_nom} : contenu non reconnu, non modifiée")
+                        continue
+                    if avis_td:
+                        fp_statuses.append(f"⚠ {td_nom} : {avis_td}")
+                    if re.sub(r"\s+", "", neuf) != re.sub(r"\s+", "", td_texte):
+                        fp_writes.append((td_path, neuf))
+                        fp_statuses.append(f"{td_nom} : mise à jour ({len(valeurs)} valeurs)")
+                else:
+                    cle = td_col
+                libres = [n for n in libres if not relation_presente(
+                    rel_texte + "".join(ajouts), n, td_col, td_nom)]
+                if not deja:
+                    if not libres:
+                        continue          # tout est déjà relié à la main
+                    if td_nom.casefold() in noms_tables:
+                        fp_statuses.append(f"⚠ {td_nom} : une table faite à la main porte "
+                                           "déjà ce nom, gardée telle quelle et non reliée")
+                        continue
+                    fp_writes.append((tables_dir / (td_nom + ".tmdl"),
+                                      td_table_file(td_nom, cle, valeurs, libelles)))
+                    model_refs_needed.append(td_nom)
+                    fp_statuses.append(f"{td_nom} : CRÉÉE ({len(valeurs)} valeurs)")
+                for n in libres:
+                    ajouts.append(bloc_relation(n, td_col, td_nom, cle))
+                    fp_statuses.append(f"{n} : relation {td_col} → {td_nom}[{cle}] créée")
+
+        if ajouts:
+            base_rel = rel_texte.rstrip("\n")
+            fp_writes.append((rel_path, (base_rel + "\n\n" if base_rel else "")
+                              + "".join(ajouts)))
 
     # ---- résumé / écriture -----------------------------------------------------
     log(f"{len(bases)} mesure(s) de base : " + ", ".join(bases))
@@ -2435,9 +3061,10 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
             d["etat"] = d["etat"] or etats_fp.get(d["name"], "")
     stats = {"bases": bases, "created": created, "updated": updated,
              "unchanged": unchanged, "skipped": skipped, "removed": removed,
-             "fp_statuses": fp_statuses, "dry_run": bool(dry_run),
+             "orphans": orphans, "fp_statuses": fp_statuses, "dry_run": bool(dry_run),
              "arbre": list(arbre.values()),
              "parametres": fp_detail,
+             "td_valeurs": td_valeurs,
              "parametres_colonnes": {"kpi": fp_kpi_col, "calcul": fp_calc_col,
                                      "branche": fp_branch_col},
              "parametres_actifs": bool(fp_specs)}

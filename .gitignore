@@ -26,6 +26,9 @@ catalogue_variations.json
 # <rapport>.propagation.json, lu en repli
 propagation.json
 *.propagation.json
+# la carte des visuels à figer : elle vit dans le dossier .Report de chaque
+# copie (déjà exclu) ; l'ancien fichier partagé, à côté du .pbip
+figer.json
 
 # --- hors périmètre : ce dépôt ne porte que l'APPLICATION ---
 # outils autonomes et anciens scripts du dossier de travail : ils ne font
@@ -66,8 +69,7 @@ Thumbs.db
 # --- temporaires OneDrive ---
 .tmp.drive*/
 
-# --- édition dev : sa PRÉSENCE donne l'édition dev (cf. bidouille/core/edition.py).
-# Jamais versionné, jamais zippé : un dossier sans lui est en production.
+# --- ancien marqueur de l'édition dev : sans effet, il peut en rester ---
 .dev
 
 # --- anciens zips du dossier de travail ---

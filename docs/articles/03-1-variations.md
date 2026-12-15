@@ -67,7 +67,8 @@ segments. Dans **Portée**, laisser « générer pour les ICP ».
 
 **Aperçu des noms générés** liste chaque mesure à venir. Déplier un nom pour voir
 son DAX final, jetons remplacés, et ses attributs. Rien n'est écrit à ce stade,
-et l'aperçu suit la saisie.
+et l'aperçu suit la saisie. Il marche avant la toute première génération, même si les
+paramètres de champ n'existent pas encore.
 
 ### 7. Sauvegarder, puis générer
 
@@ -75,7 +76,8 @@ et l'aperçu suit la saisie.
    pas le formulaire).
 2. Si Power BI Desktop est ouvert, y **enregistrer** son travail. Il peut rester ouvert.
 3. Dans le panneau **Génération des mesures**, garder **Aperçu (dry-run)** coché et
-   cliquer **Générer les mesures** : le journal liste ce qui serait créé ou modifié.
+   cliquer **Générer les mesures** : le journal compte les mesures à créer, à modifier, à
+   supprimer et inchangées. Cliquer sur la ligne du lancement pour en voir le détail.
 4. Décocher **Aperçu (dry-run)** et relancer. Le modèle est sauvegardé avant l'écriture.
 5. Fermer Desktop **sans enregistrer**, puis rouvrir le `.pbip`. Desktop ne relit les
    fichiers qu'à l'ouverture, et enregistrer à ce moment effacerait les mesures générées.
@@ -149,9 +151,9 @@ Sans `displayFolder`, le dossier vient de **⚙ Réglages → Génération** :
 | Mesure | Rangement par variation | Rangement par ICP |
 |---|---|---|
 | `Weight` | `_indicateurs` | `_indicateurs` |
-| `Weight MoM %` | `_indicateurs\_MoM %` | `_indicateurs\Weight` |
-| `Weight YTD` | `_indicateurs\__YTD` | `_indicateurs\Weight\YTD` |
-| `Weight YTD MoM %` | `_indicateurs\__YTD\_MoM %` | `_indicateurs\Weight\YTD` |
+| `Weight MoM %` | `_indicateurs\_MoM %` | `_indicateurs\_Weight` |
+| `Weight YTD` | `_indicateurs\__YTD` | `_indicateurs\_Weight\__YTD` |
+| `Weight YTD MoM %` | `_indicateurs\__YTD\_MoM %` | `_indicateurs\_Weight\__YTD` |
 
 Dans `displayFolder`, on peut utiliser `{folder}` (le dossier calculé),
 `{baseFolder}`, `{base}`, `{variation}`, `{kpi}` et `{branch}`. Les `<<attributs>>`
@@ -167,6 +169,7 @@ la mesure n'est pas créée.
 | **générer pour les ICP** | `appliesToKpi` | Crée la mesure pour chaque ICP (coché par défaut) |
 | **générer pour les cibles** | `appliesToCibles` | Crée la mesure pour chaque cible, comme `Weight cible écart` |
 | **envelopper en branche** | `wrapInBranch` | En branche, entoure la mesure Réel au lieu de recopier son DAX |
+| **aussi une mesure « ICP choisi »** | `selectedKpiMeasure` | Crée en plus une mesure qui renvoie celle de l'ICP choisi (voir plus bas) |
 | **types de base** | `appliesToFormats` | Limite aux bases d'un type : nombre, pourcentage, devise, ou un type de TD_Indicateurs |
 | **exclure si le nom contient** | `excludeNameContains` | Écarte les bases dont le nom contient ce texte |
 | **mais garder** | `includeNameContains` | Rattrape une base nommée, même exclue |
@@ -187,6 +190,41 @@ fixe sa propre fenêtre de dates (`DATEADD`, `DATESINPERIOD`, `MAX({date})`) ne
 donne pas le même résultat. Pour obtenir la variation **du cumul**, décocher
 « envelopper en branche » et comparer les deux.
 
+### Une mesure « ICP choisi »
+
+Certaines règles de couleur ne visent aucune série. C'est le cas de la colonne
+unique d'un graphique combiné : Desktop n'y propose que « Catégories », et
+écrit la règle pour toutes. La propagation ne peut pas la copier par ICP (Power
+BI ignore une copie rattachée à une série), donc la règle garde la mesure de
+l'ICP sur lequel on l'a posée.
+
+Cocher **aussi une mesure « ICP choisi »** sur la variation de couleur crée une
+mesure de plus, qui renvoie celle de l'ICP choisi dans les segments :
+
+```
+ICP choisi CF YoY % =
+VAR _icp = SELECTEDVALUE('P_Indicateurs'[Indicateur])
+RETURN
+    SWITCH(_icp,
+        "Body Fat %", [Body Fat % CF YoY %],
+        "Weight", [Weight CF YoY %],
+        BLANK()
+    )
+```
+
+On pose alors cette mesure dans la règle, une seule fois, pour tous les ICP.
+
+| | |
+|---|---|
+| **Le sens de chaque ICP est gardé** | La mesure ne recalcule rien : elle renvoie celle de l'ICP, générée avec ses propres attributs. Une couleur qui suit `<<direction>>` reste verte pour un ICP qui monte quand c'est bien, rouge pour celui dont la hausse est mauvaise |
+| **Une par Calcul et par branche** | `ICP choisi CF YoY %`, `ICP choisi CF YoY % YTD`, `ICP choisi Cible CF écart %` pour les cibles |
+| **Où se lit l'ICP choisi** | ⚙ Réglages → Paramètres de champ → Réglages communs → **ICP choisi, colonnes**. La première colonne filtrée sur un seul ICP l'emporte. Vide = la colonne ICP de chaque table paramètre générée. Une colonne absente du modèle est écartée, et le journal le dit |
+| **Nom et dossier** | **ICP choisi, préfixe** (défaut `ICP choisi`), rangées dans `_ICP choisi`. Le préfixe ne doit pas commencer par le nom d'un ICP |
+| **Nom ou libellé** | Chaque ICP se reconnaît à son nom de mesure, et à son libellé de TD_Indicateurs s'il diffère : un segment sur l'une ou l'autre colonne fonctionne |
+
+La propagation n'y touche pas : ces mesures n'appartiennent à aucun ICP. Décocher
+la case en fait des orphelines, retirées avec « Supprimer les orphelines ».
+
 ## Modifier une variation existante
 
 | Élément modifié | Ce qui se passe à la génération | À surveiller |
@@ -203,6 +241,26 @@ autre table, celle-ci n'est pas touchée : le journal l'indique, avec sa table, 
 mesure générée est ignorée. Un nom
 de mesure est unique dans tout le modèle, à la casse près : `TOTAL DOUBLE` dans la table
 `Archives` bloque donc `Total double` dans `Ventes`.
+
+### Supprimer plusieurs variations d'un coup
+
+1. Dans la liste, cliquer la première, puis **Maj + clic** sur la dernière. **Ctrl + clic**
+   en ajoute une seule, **Ctrl + A** les prend toutes.
+2. Cliquer **Supprimer**, ou appuyer sur **Suppr**. Une seule question est posée pour toutes.
+3. **Sauvegarder**. Avant cela, rien n'est écrit.
+
+**↑ Monter** et **↓ Descendre** déplacent aussi toute la sélection. **Dupliquer** et
+**Renommer** ne visent qu'une variation : ils sont grisés quand il y en a plusieurs.
+
+Il faut garder au moins une variation pour générer. Sans aucune variation, la génération
+refuse de se lancer, et les mesures déjà générées restent dans le modèle.
+
+### Supprimer de la bibliothèque
+
+Dans **Bibliothèque…**, sélectionner à gauche de la même façon, puis **Supprimer** ou
+**Suppr**. Le fichier de la bibliothèque est écrit tout de suite, et l'ancienne version est
+gardée à côté, dans un fichier `.bak`. Les rapports qui ont importé ces variations les
+gardent.
 
 ---
 

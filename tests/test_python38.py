@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
-"""L'app tourne en Python 3.8, la version la plus ancienne qu'on croise au
-travail, et se télécharge en ÉDITION PRODUCTION.
+"""L'app tourne en Python 3.8, la version la plus ancienne qu'elle accepte.
 
     py tests\\test_python38.py
 
@@ -8,8 +7,7 @@ Vérifie, sur les fichiers de l'app suivis par git (app.py, bidouille\\) :
   1. chaque module se lit comme du Python 3.8 ;
   2. chaque module qui définit quelque chose porte « from __future__ import
      annotations », sans quoi une annotation « str | None » plante en 3.8 ;
-  3. aucune méthode ou fonction apparue après 3.8 (removeprefix, …) ;
-  4. aucun fichier .dev n'est suivi : le zip de GitHub démarrerait en dev.
+  3. aucune méthode ou fonction apparue après 3.8 (removeprefix, …).
 
 Ce test lit le code ; il ne touche à rien.
 """
@@ -73,8 +71,6 @@ print(f"{len(app)} modules de l'app")
 check("1. tous se lisent comme du Python 3.8", not syntaxe, syntaxe)
 check("2. tous portent « from __future__ import annotations »", not futur, futur)
 check("3. rien d'apparu après 3.8", not recents, recents)
-dev = [n for n in suivis if Path(n).name == ".dev"]
-check("4. aucun .dev suivi : le zip de GitHub démarre en production", not dev, dev)
 
 print()
 print("TOUT OK" if _ok else "DES ECHECS")

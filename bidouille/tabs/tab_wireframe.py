@@ -18,12 +18,14 @@ core/template_import.py."""
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
 from qtpy.QtCore import QPointF, QRectF, Qt, QTimer
 from qtpy.QtGui import QBrush, QColor, QFont, QKeySequence, QPainter, QPen
 from qtpy.QtWidgets import (
+    QAbstractSpinBox,
     QComboBox,
     QFileDialog,
     QGraphicsItem,
@@ -35,11 +37,13 @@ from qtpy.QtWidgets import (
     QHBoxLayout,
     QInputDialog,
     QLabel,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QSpinBox,
     QSplitter,
     QTreeWidget,
     QTreeWidgetItem,
@@ -47,7 +51,7 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
-from core import edition, report_reader, template_import
+from core import alignement, report_reader, template_import
 from core.journal import Journal
 from core.project import Project, ecrire_reglage, lire_reglage, reglages
 from core.theme import (ACCENT, ACCENT_DIM, BG_DARKEST, BG_WINDOW, BORDER,
@@ -56,6 +60,7 @@ from core.theme import (ACCENT, ACCENT_DIM, BG_DARKEST, BG_WINDOW, BORDER,
                         police_code)
 
 import backup_restore as br
+import generate_measures as gm
 
 
 class WireItem(QGraphicsRectItem):
@@ -298,9 +303,6 @@ class WireframeTab(QWidget):
         self._selected_id = None
         self._syncing = False
         self._dividers: list = []      # poignées de bordure partagée
-        # PRODUCTION : plan en lecture seule (cf. core/edition.py). Posé en
-        # tête : toutes les méthodes qui écrivent le consultent.
-        self.lecture_seule = edition.production()
         self._grips: list = []         # indicateurs de redimensionnement (sélection)
         self._multi_ids: list = []     # sélection MULTIPLE (Ctrl+clic / lasso)
         self._dirty: set = set()       # ids déplacés (non sauvegardés)
@@ -310,6 +312,11 @@ class WireframeTab(QWidget):
         self._applying = False         # garde : setPos programmatique en cours
         self._tpl_project = None       # Project du PBIP gabarit (ou None)
         self._tpl_models: list = []    # modèles du gabarit (list_models)
+        self._tpl_bases: list = []     # ICP du gabarit (mesures de base)
+        self._icp_rangees: list = []   # [(QLineEdit ancien, QComboBox nouveau, QWidget)]
+        self._tpl_citees: list = []    # mesures citées par le modèle sélectionné
+        self._cible_mesures: set = set()   # toutes les mesures du rapport
+        self._cible_bases: list = []   # ICP du rapport
 
         root = QHBoxLayout(self)
         split = QSplitter(Qt.Horizontal)
@@ -427,6 +434,50 @@ class WireframeTab(QWidget):
         self.btn_distribute.clicked.connect(self._distribute)
         rv.addWidget(self.btn_distribute)
 
+        # aligner : bords presque alignés -> alignés, gouttières égales, pixel
+        align_row = QHBoxLayout()
+        align_row.setContentsMargins(0, 0, 0, 0)
+        self.btn_align = QPushButton("📐 Aligner les bords")
+        self.btn_align.setToolTip(
+            "Range au pixel ce qui est à quelques pixels près :\n"
+            "• les bords proches les uns des autres (moins que la tolérance)\n"
+            "  se posent sur une même ligne : presque collés = collés,\n"
+            "  presque alignés = alignés, près du bord de page = sur le bord ;\n"
+            "• les gouttières presque égales entre voisins deviennent égales,\n"
+            "  les marges aussi (chacune avec sa famille) ;\n"
+            "• tout finit sur des pixels entiers.\n\n"
+            "Cible : la sélection (un élément, un groupe, plusieurs) ; sinon\n"
+            "tout le niveau actif, contenu des groupes compris. Le reste de la\n"
+            "page sert d'appui sans bouger. Annulable (Ctrl+Z).")
+        self.btn_align.setEnabled(False)
+        self.btn_align.clicked.connect(self._aligner)
+        align_row.addWidget(self.btn_align, 1)
+        align_row.addWidget(QLabel("à"))
+        self.spn_tol = QSpinBox()
+        self.spn_tol.setRange(1, 20)
+        # le nombre seul, sans flèches : elles étaient trop petites pour
+        # être cliquées, et un clic dessus sélectionnait le texte. Le
+        # clavier et la molette changent toujours la valeur.
+        self.spn_tol.setButtonSymbols(QAbstractSpinBox.NoButtons)
+        self.spn_tol.setAlignment(Qt.AlignRight)
+        self.spn_tol.setFixedWidth(40)
+        self.spn_tol.setToolTip(
+            "Tolérance : deux bords plus proches que ça sont « le même bord ».\n"
+            "Une gouttière voulue plus petite que la tolérance se refermerait :\n"
+            "garder la tolérance sous la plus petite gouttière du rapport.\n\n"
+            "De 1 à 20 : taper le nombre, ou la molette, ou les flèches du clavier.")
+        try:
+            self.spn_tol.setValue(int(lire_reglage(self.CLE_TOLERANCE, "5")))
+        except (TypeError, ValueError):
+            self.spn_tol.setValue(5)
+        self.spn_tol.valueChanged.connect(
+            lambda v: ecrire_reglage(self.CLE_TOLERANCE, v))
+        align_row.addWidget(self.spn_tol)
+        align_row.addWidget(QLabel("px près"))
+        self.align_host = QWidget()
+        self.align_host.setLayout(align_row)
+        rv.addWidget(self.align_host)
+
         # -- panneau Gabarits (replié par défaut) --
         self.grp_tpl = QGroupBox("Gabarits")
         self.grp_tpl.setCheckable(True)
@@ -449,7 +500,45 @@ class WireframeTab(QWidget):
         self.lst_models.setStyleSheet(checkable_list_stylesheet())
         self.lst_models.setMaximumHeight(150)
         self.lst_models.itemSelectionChanged.connect(self._tpl_update_button)
+        self.lst_models.itemSelectionChanged.connect(self._tpl_refresh_icp)
         tv.addWidget(self.lst_models)
+        # le gabarit vient d'un autre rapport : ses visuels citent SES
+        # indicateurs, que ce rapport n'a en général pas. Une rangée
+        # « remplacer TEXTE par TEXTE » par indicateur trouvé, modifiable, et
+        # l'aperçu de chaque mesure citée après remplacement.
+        self.icp_box = QWidget()
+        ib = QVBoxLayout(self.icp_box)
+        ib.setContentsMargins(0, 0, 0, 0)
+        self.lbl_icp = QLabel("Dans les noms des mesures, remplacer :")
+        self.lbl_icp.setToolTip(
+            "Les indicateurs que cite le modèle choisi, reconnus par la\n"
+            "nomenclature : « Body Fat % 30d avg » moins le « 30d avg » d'une\n"
+            "variation donne « Body Fat % ». Le texte de gauche se corrige.\n\n"
+            "À l'import, il est remplacé par celui de droite (un indicateur de\n"
+            "ce rapport, ou un texte tapé) dans le nom de chaque mesure citée :\n"
+            "« Body Fat % 30d avg » devient « Weight 30d avg ». Un filtre ou un\n"
+            "segment égal à « Body Fat % » devient « Weight ».\n"
+            "Les colonnes et les titres ne sont pas touchés.")
+        ib.addWidget(self.lbl_icp)
+        self.icp_rangees_host = QWidget()
+        self.icp_rangees_lay = QVBoxLayout(self.icp_rangees_host)
+        self.icp_rangees_lay.setContentsMargins(0, 0, 0, 0)
+        self.icp_rangees_lay.setSpacing(2)
+        ib.addWidget(self.icp_rangees_host)
+        btn_plus = QPushButton("+ Ajouter un remplacement")
+        btn_plus.clicked.connect(lambda: self._tpl_ajouter_rangee("", ""))
+        ib.addWidget(btn_plus, 0, Qt.AlignLeft)
+        self.lbl_apercu = QLabel("")
+        self.lbl_apercu.setStyleSheet(f"color:{TEXT_DIM};")
+        ib.addWidget(self.lbl_apercu)
+        self.lst_apercu = QListWidget()
+        self.lst_apercu.setMaximumHeight(130)
+        self.lst_apercu.setToolTip("Chaque mesure citée par le modèle, telle qu'elle sera "
+                                   "importée.\n✓ : ce rapport l'a. ⚠ : il ne l'a pas, "
+                                   "le visuel resterait vide.")
+        ib.addWidget(self.lst_apercu)
+        tv.addWidget(self.icp_box)
+        self.icp_box.setVisible(False)
         self.btn_import = QPushButton("Importer dans la page courante")
         self.btn_import.setEnabled(False)
         self.btn_import.clicked.connect(self._tpl_import)
@@ -464,15 +553,6 @@ class WireframeTab(QWidget):
         split.addWidget(right)
         split.setStretchFactor(0, 3)
         split.setStretchFactor(1, 2)
-
-        if self.lecture_seule:
-            # rien qui écrive dans les visual.json n'est offert ; la
-            # navigation (sélection, entrer dans un groupe, détails) reste
-            for w in (self.btn_cancel, self.btn_save, self.btn_group,
-                      self.btn_ungroup, self.btn_distribute, self.grp_tpl):
-                w.setVisible(False)
-            hint.setText("Lecture seule · clic : détails d'un visuel · "
-                         "double-clic sur un groupe : entrer (Échap : remonter).")
 
     # ---- projet ----------------------------------------------------------------
 
@@ -580,6 +660,7 @@ class WireframeTab(QWidget):
         self.btn_group.setEnabled(False)
         self.btn_ungroup.setEnabled(False)
         self.btn_distribute.setEnabled(False)
+        self.btn_align.setEnabled(False)
         self._update_dirty_ui()
 
         page = self.cmb_pages.currentData()
@@ -815,6 +896,7 @@ class WireframeTab(QWidget):
 
     def _update_distribute_btn(self):
         self.btn_distribute.setEnabled(len(self._distribute_target()[0]) >= 2)
+        self.btn_align.setEnabled(bool(self._aligner_cible()[0]))
 
     def _apply_scope(self):
         """Accorde l'interactivité aux enfants directs du niveau actif ;
@@ -830,7 +912,7 @@ class WireframeTab(QWidget):
             if tier == "active":
                 rect.setAcceptedMouseButtons(Qt.AllButtons)
                 rect.setFlag(QGraphicsItem.ItemIsSelectable, True)
-                rect.setFlag(QGraphicsItem.ItemIsMovable, not self.lecture_seule)
+                rect.setFlag(QGraphicsItem.ItemIsMovable, True)
                 # resynchronise le point de référence AVANT d'activer le suivi
                 # (groupes : sous-arbre ; tous : poignées pendant le drag)
                 rect._last_pos = rect.pos()
@@ -907,8 +989,6 @@ class WireframeTab(QWidget):
         """Crée un visualGroup PBIR contenant la sélection multiple (frères du
         niveau actif). Écriture IMMÉDIATE (backup + manifeste), rechargement,
         sélection posée sur le nouveau groupe."""
-        if self.lecture_seule:
-            return
         ids = [i for i in self._multi_ids
                if i in self._data and self._tier(self._data[i]) == "active"]
         page = self.cmb_pages.currentData()
@@ -979,8 +1059,6 @@ class WireframeTab(QWidget):
         pleine largeur). Une seule rangée/colonne = le cas simple. La zone
         vient de `_distribute_target` (sélection / groupe / niveau). Un groupe
         posé dans une cellule rééchelonne son contenu. En mémoire (Ctrl+Z)."""
-        if self.lecture_seule:
-            return
         ids, zone, label = self._distribute_target()
         if len(ids) < 2:
             return
@@ -1033,11 +1111,134 @@ class WireframeTab(QWidget):
         self._place_grips()
         self._status(f"⬍⬌ {msg}, Ctrl+Z pour annuler.")
 
+    CLE_TOLERANCE = "wireframe_tolerance_alignement"
+
+    def _aligner_cible(self):
+        """(ids du niveau actif à aligner, libellé) : la sélection multiple,
+        sinon l'élément sélectionné (un groupe vient avec son contenu), sinon
+        tout le niveau actif."""
+        def actifs(ids):
+            return [i for i in ids if i in self._data
+                    and self._tier(self._data[i]) == "active"]
+        multi = actifs(self._multi_ids)
+        if multi:
+            return multi, f"({len(multi)} éléments sélectionnés)"
+        sel = actifs([self._selected_id] if self._selected_id else [])
+        if sel:
+            d = self._data[sel[0]]
+            if d["is_group"]:
+                nom = d["group_name"] or "groupe"
+            else:
+                nom = d.get("title") or d["type"]
+            return sel, f"(« {nom} »)"
+        ids = [o["id"] for o in self._data.values()
+               if self._parent_of(o) == self._scope]
+        if self._scope is not None and self._scope in self._data:
+            g = self._data[self._scope]
+            return ids, f"dans « {g['group_name'] or 'groupe'} »"
+        return ids, "sur la page"
+
+    def _feuilles(self, vid):
+        """Les visuels (pas les groupes) du sous-arbre de `vid`, lui compris.
+        Un groupe vide compte comme un visuel : il a une boîte à lui."""
+        kids = self._children_of.get(vid, [])
+        if not kids:
+            return [vid]
+        out = []
+        for k in kids:
+            out += self._feuilles(k)
+        return out
+
+    def _aligner(self):
+        """Bouton « Aligner les bords » : voir core/alignement.py. Les VISUELS
+        de la cible sont alignés ; un groupe dont la boîte épousait son contenu
+        l'épouse encore après, les autres gardent la leur ; les positions
+        relatives suivent. En mémoire, annulable (Ctrl+Z)."""
+        cible, label = self._aligner_cible()
+        if not cible:
+            return
+        tol = float(self.spn_tol.value())
+
+        def boite(d):
+            return (d["x"], d["y"], d["x"] + d["w"], d["y"] + d["h"])
+
+        feuilles = []
+        for vid in cible:
+            feuilles += self._feuilles(vid)
+        dans_cible = set(feuilles)
+        groupes = set()
+        for vid in cible:
+            if self._children_of.get(vid):
+                groupes |= {vid} | {g for g in self._descendants(vid)
+                                    if self._children_of.get(g)}
+        # appuis : les visuels visibles du niveau hors de la cible
+        fixes = [boite(d) for d in self._data.values()
+                 if d["id"] not in dans_cible
+                 and not self._children_of.get(d["id"])
+                 and self._tier(d) in ("active", "inside")]
+        if self._scope is not None and self._scope in self._data:
+            cadre = boite(self._data[self._scope])
+        else:
+            W, H = self._page_size()
+            cadre = (0.0, 0.0, W, H) if W and H else None
+
+        def union(gid):
+            bs = [boite(self._data[k]) for k in self._children_of.get(gid, [])]
+            return (min(b[0] for b in bs), min(b[1] for b in bs),
+                    max(b[2] for b in bs), max(b[3] for b in bs))
+
+        # un groupe qui épousait son contenu l'épousera encore ; un groupe
+        # plus grand que son contenu (marge voulue) garde sa boîte
+        epouse = {g for g in groupes
+                  if max(abs(a - b) for a, b in
+                         zip(boite(self._data[g]), union(g))) <= tol + 0.5}
+
+        def relatif(d):
+            return (d["x"] - d["parent_x"], d["y"] - d["parent_y"], d["w"], d["h"])
+
+        avant = {k: relatif(d) for k, d in self._data.items()}
+        nouvelles, n_gout = alignement.aligner(
+            {k: boite(self._data[k]) for k in feuilles}, fixes, cadre, tol)
+        self._push_undo_geom()
+        for k, (x0, y0, x1, y1) in nouvelles.items():
+            d = self._data[k]
+            d["x"], d["y"], d["w"], d["h"] = x0, y0, x1 - x0, y1 - y0
+        # du plus profond au moins profond : un groupe se refait sur des
+        # enfants déjà refaits
+        for g in sorted(groupes, key=lambda g: -self._data[g].get("depth", 0)):
+            if g in epouse:
+                x0, y0, x1, y1 = union(g)
+                d = self._data[g]
+                d["x"], d["y"], d["w"], d["h"] = x0, y0, x1 - x0, y1 - y0
+        for d in self._data.values():
+            p = self._parent_of(d)
+            if p is not None:
+                d["parent_x"] = self._data[p]["x"]
+                d["parent_y"] = self._data[p]["y"]
+        changes = [k for k, d in self._data.items()
+                   if max(abs(a - b) for a, b in zip(relatif(d), avant[k])) > 1e-6]
+        if not changes:
+            self._undo.pop()
+            self._update_dirty_ui()
+            self._status(f"📐 Rien à aligner {label} à {int(tol)} px près : "
+                         "tout est déjà en place.")
+            return
+        for k in self._data:
+            self._apply_geometry(k)
+        for k in changes:
+            self._mark_dirty(k)
+        self._rebuild_dividers()
+        self._place_grips()
+        bouges = sum(1 for k in changes if k in nouvelles)
+        self._status(f"📐 {bouges} visuel(s) aligné(s) {label} à {int(tol)} px "
+                     "près"
+                     + (f", {n_gout} gouttière(s) ou marge(s) égalisée(s)"
+                        if n_gout else "")
+                     + ". Ctrl+Z pour annuler.")
+
     def _ungroup_selection(self):
         """Dissout le groupe sélectionné : ses enfants remontent d'un niveau
         (rien ne bouge à l'écran). Sans confirmation : backup + Ctrl+Z."""
-        if self.lecture_seule:
-            return
         d = self._data.get(self._selected_id)
         page = self.cmb_pages.currentData()
         if not d or not d["is_group"] or not page or not self.project:
@@ -1444,8 +1645,6 @@ class WireframeTab(QWidget):
         """Une poignée par ligne-frontière du niveau actif — visuels ET groupes
         (glisser une frontière rééchelonne le contenu des groupes bordants,
         comme Desktop en ScaleMode). Poignées SEULEMENT au niveau actif."""
-        if self.lecture_seule:
-            return
         sibs = [d for d in self._data.values() if self._parent_of(d) == self._scope]
         for vertical in (True, False):
             for line in self._border_lines(sibs, vertical):
@@ -1703,8 +1902,6 @@ class WireframeTab(QWidget):
     def _save_positions(self):
         """Écrit les positions modifiées — sans confirmation : backup
         systématique + annulable (Ctrl+Z)."""
-        if self.lecture_seule:
-            return
         if not self._dirty or not self.project:
             return
         updates = {}
@@ -1770,8 +1967,6 @@ class WireframeTab(QWidget):
     def _undo_last(self):
         """Ctrl+Z : annule le dernier geste (géométrie en mémoire) ou la
         dernière action fichiers (import / groupement / enregistrement…)."""
-        if self.lecture_seule:
-            return
         if not self._undo:
             return
         entry = self._undo.pop()
@@ -1855,6 +2050,7 @@ class WireframeTab(QWidget):
     def _tpl_set(self, pbip):
         self._tpl_project = None
         self._tpl_models = []
+        self._tpl_bases = []
         self.cmb_tpl_pages.blockSignals(True)
         self.cmb_tpl_pages.clear()
         self.lst_models.clear()
@@ -1874,6 +2070,10 @@ class WireframeTab(QWidget):
         self.lbl_tpl.setStyleSheet(f"color:{TEXT};")
         self.lbl_tpl.setToolTip(str(pbip))
         self._tpl_models = template_import.list_models(self._tpl_project.report_dir)
+        # le config du gabarit s'il en a un, sinon celui du rapport : il dit
+        # où sont les mesures de base (table et dossier)
+        config = self._lire_config(self._tpl_project) or self._lire_config(self.project)
+        self._tpl_bases = self._bases_de(self._tpl_project, config)
         seen = []
         for m in self._tpl_models:
             if m["page_id"] not in seen:
@@ -1901,6 +2101,139 @@ class WireframeTab(QWidget):
             self.lst_models.addItem(it)
         self._tpl_update_button()
 
+    @staticmethod
+    def _lire_config(projet) -> dict:
+        try:
+            return json.loads(projet.config_json.read_text(encoding="utf-8"))
+        except (AttributeError, OSError, ValueError):
+            return {}
+
+    @staticmethod
+    def _bases_de(projet, config) -> list:
+        """Les ICP (mesures de base) d'un projet, triés comme Power BI ; []
+        si le modèle est illisible."""
+        try:
+            return list(gm.read_measures(projet.model_dir, config or {})[1])
+        except (AttributeError, OSError, TypeError, ValueError):
+            return []
+
+    def _tpl_refresh_icp(self, *_):
+        """Le modèle sélectionné a changé : une rangée par ICP qu'il cite
+        (texte du gabarit à gauche, modifiable ; ICP de ce rapport à droite,
+        à choisir ou à taper), puis l'aperçu."""
+        for _a, _n, w in self._icp_rangees:
+            w.setParent(None)
+            w.deleteLater()
+        self._icp_rangees = []
+        self._tpl_citees = []
+        model = self._tpl_modele_choisi()
+        if model is None:
+            self.icp_box.setVisible(False)
+            return
+        config = self._lire_config(self.project)
+        config_tpl = self._lire_config(self._tpl_project)
+        self._cible_bases = self._bases_de(self.project, config)
+        self._cible_mesures = template_import.mesures_du_modele(
+            getattr(self.project, "model_dir", None))
+        rd, pid, rid = (self._tpl_project.report_dir, model["page_id"],
+                        model["root_id"])
+        self._tpl_citees = template_import.mesures_du_sous_arbre(rd, pid, rid)
+        trouves = template_import.indicateurs_du_modele(
+            rd, pid, rid, list(self._tpl_bases) + self._cible_bases,
+            template_import.motifs_de_noms(config, config_tpl))
+        self.icp_box.setVisible(True)
+        for icp in trouves:
+            # même nom ici : il se garde ; sinon à choisir
+            self._tpl_ajouter_rangee(icp, icp if icp in self._cible_bases else "")
+        self._tpl_refresh_apercu()
+
+    def _tpl_modele_choisi(self):
+        sel = self.lst_models.selectedItems()
+        if not sel or self._tpl_project is None:
+            return None
+        rid = sel[0].data(Qt.UserRole)
+        return next((m for m in self._tpl_models if m["root_id"] == rid), None)
+
+    def _tpl_ajouter_rangee(self, ancien, nouveau):
+        w = QWidget()
+        h = QHBoxLayout(w)
+        h.setContentsMargins(0, 0, 0, 0)
+        ed = QLineEdit(ancien)
+        ed.setPlaceholderText("texte du gabarit")
+        cmb = QComboBox()
+        cmb.setEditable(True)
+        cmb.setInsertPolicy(QComboBox.NoInsert)
+        cmb.addItems(self._cible_bases)
+        cmb.setCurrentIndex(-1)
+        cmb.setEditText(nouveau)
+        cmb.lineEdit().setPlaceholderText("indicateur de ce rapport")
+        btn = QPushButton("✕")
+        btn.setFixedWidth(28)
+        btn.setToolTip("Retirer ce remplacement")
+        h.addWidget(ed, 1)
+        h.addWidget(QLabel("→"))
+        h.addWidget(cmb, 1)
+        h.addWidget(btn)
+        rangee = (ed, cmb, w)
+        self._icp_rangees.append(rangee)
+        self.icp_rangees_lay.addWidget(w)
+        ed.textChanged.connect(self._tpl_refresh_apercu)
+        cmb.currentTextChanged.connect(self._tpl_refresh_apercu)
+        btn.clicked.connect(lambda: self._tpl_retirer_rangee(rangee))
+        if not ancien:
+            ed.setFocus()
+        self._tpl_refresh_apercu()
+
+    def _tpl_retirer_rangee(self, rangee):
+        if rangee in self._icp_rangees:
+            self._icp_rangees.remove(rangee)
+            rangee[2].setParent(None)
+            rangee[2].deleteLater()
+        self._tpl_refresh_apercu()
+
+    def _tpl_remplacements(self) -> dict:
+        out = {}
+        for ed, cmb, _w in self._icp_rangees:
+            a, b = ed.text().strip(), cmb.currentText().strip()
+            if a and b and a != b:
+                out[a] = b
+        return out
+
+    def _tpl_apercu(self) -> list:
+        """[(mesure du gabarit, nom après import, existe dans ce rapport ?)]"""
+        remp = self._tpl_remplacements()
+        out = []
+        for nom in self._tpl_citees:
+            n = template_import.renommer(nom, remp)
+            out.append((nom, n, n in self._cible_mesures))
+        return out
+
+    def _tpl_refresh_apercu(self, *_):
+        self.lst_apercu.clear()
+        apercu = self._tpl_apercu()
+        if not apercu:
+            self.lbl_apercu.setText("Le modèle ne cite aucune mesure.")
+            self.lst_apercu.setVisible(False)
+            return
+        self.lst_apercu.setVisible(True)
+        lisible = bool(self._cible_mesures)
+        manquent = 0
+        for ancien, nouveau, existe in apercu:
+            texte = nouveau if ancien == nouveau else f"{nouveau}   ← {ancien}"
+            if lisible:
+                manquent += not existe
+                texte = ("✓ " if existe else "⚠ ") + texte
+            it = QListWidgetItem(texte)
+            if lisible and not existe:
+                it.setForeground(QColor("#E5A50A"))
+                it.setToolTip("Ce rapport n'a pas cette mesure : le visuel resterait vide.")
+            self.lst_apercu.addItem(it)
+        resume = f"Aperçu : {len(apercu)} mesure(s) citée(s)"
+        if lisible:
+            resume += (f", {manquent} absente(s) de ce rapport" if manquent
+                       else ", toutes présentes dans ce rapport")
+        self.lbl_apercu.setText(resume + ".")
+
     def _tpl_update_button(self, *_):
         sel = self.lst_models.selectedItems()
         self.btn_import.setEnabled(bool(
@@ -1909,8 +2242,6 @@ class WireframeTab(QWidget):
             and self.cmb_pages.currentData()))
 
     def _tpl_import(self):
-        if self.lecture_seule:
-            return
         sel = self.lst_models.selectedItems()
         page = self.cmb_pages.currentData()
         if not sel or not page or self._tpl_project is None or not self.project:
@@ -1921,11 +2252,13 @@ class WireframeTab(QWidget):
         model = next((m for m in self._tpl_models if m["root_id"] == root_id), None)
         if model is None:
             return
+        remplacements = self._tpl_remplacements()
         try:
             new_root, written, manifest = template_import.import_model(
                 self._tpl_project.report_dir, model["page_id"], root_id,
                 self.project.report_dir, page["id"],
-                br.backup_root(self.project.folder, "_wireframe_backups"))
+                br.backup_root(self.project.folder, "_wireframe_backups"),
+                remplacements=remplacements)
         except (OSError, ValueError) as e:
             QMessageBox.critical(self, "Erreur d'import", str(e))
             return
@@ -1936,5 +2269,14 @@ class WireframeTab(QWidget):
         warn = (" ⚠ déborde de la page (position d'origine conservée)."
                 if (model["x"] + model["w"] > page["width"]
                     or model["y"] + model["h"] > page["height"]) else "")
+        icp = "".join(f" « {a} » → « {b} »." for a, b in remplacements.items())
+        absentes = template_import.mesures_absentes(written, self.project.model_dir)
+        if absentes:
+            liste = ", ".join(absentes[:3]) + (" …" if len(absentes) > 3 else "")
+            warn += (f" ⚠ {len(absentes)} mesure(s) absente(s) de ce rapport "
+                     f"({liste}) : ces visuels resteront vides.")
         self._status(f"📥 « {model['name']} » importé ({len(written)} fichier(s), "
-                     f"manifeste {manifest.parent.name}).{warn} Ctrl+Z pour annuler.")
+                     f"manifeste {manifest.parent.name}).{icp}{warn} "
+                     "Ctrl+Z pour annuler.")
+        if len(absentes) > 3:
+            self.journal.info("Mesures absentes : " + ", ".join(absentes))

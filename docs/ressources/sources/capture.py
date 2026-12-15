@@ -34,9 +34,6 @@ _gm.generate(TMP / (NOM + ".SemanticModel"),
 from qtpy.QtCore import QSettings, QTimer          # noqa: E402
 from qtpy.QtWidgets import QApplication, QDialog   # noqa: E402
 from core import project as prj                    # noqa: E402
-from core import edition                           # noqa: E402
-edition.MARQUEUR_DEV = Path("Z:/aucun/.dev")      # captures en PRODUCTION
-os.environ.pop("PBIDOUILLE_DEV", None)
 
 prj.ORG_REGLAGES = "ChopChop"
 prj.APP_REGLAGES = "BIdouille_CAPTURES"

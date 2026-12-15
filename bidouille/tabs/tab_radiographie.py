@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Onglet « Radiographie 🩻 » : comprendre vite un rapport qu'on n'a pas fait.
+"""Onglet « Radiographie 🩻 » : comprendre vite un rapport.
 
 À gauche, les vues du même rapport, d'abord le LIGNAGE (tabs/vue_lignage.py) :
 tout le rapport en un graphe, de la source de données au visuel, en passant
@@ -68,7 +68,7 @@ from core.puces import Puces
 from tabs.tab_lineage import LineageTab, source_et_lieu, type_de
 from tabs.vue_lignage import VueLignage
 from core.theme import (ACCENT, BLUE, BORDER, ORANGE, SURFACE_ALT, TEXT, TEXT_DIM,
-                        TEXT_MUTED, TITRE_POLICE, TITRE_PT, YELLOW)
+                        TEXT_MUTED, TITRE_POLICE, TITRE_PT, YELLOW, curseur_attente)
 
 C_NOM, C_VAR, C_VUS, C_TABLE = 0, 1, 2, 3
 ROLE = Qt.UserRole
@@ -357,6 +357,7 @@ class RadiographieTab(QWidget):
         if self._pending:
             self._analyser()
 
+    @curseur_attente("Radiographie du rapport…")
     def _analyser(self):
         self._pending = False
         # les sources d'abord : elles se lisent même sans modèle local

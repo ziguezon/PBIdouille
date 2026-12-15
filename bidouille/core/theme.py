@@ -9,13 +9,14 @@ module ; BIdouille aussi. Icône émoji et identité Windows incluses."""
 
 from __future__ import annotations
 
+from contextlib import contextmanager, nullcontext
 import tempfile
 from pathlib import Path
 
 from qtpy.QtCore import QPointF, Qt
 from qtpy.QtGui import (QColor, QFont, QIcon, QPainter, QPainterPath, QPen,
                         QPixmap)
-from qtpy.QtWidgets import QSplitter, QSplitterHandle
+from qtpy.QtWidgets import QApplication, QSplitter, QSplitterHandle
 
 # ---- palette Dark Teal Pro (mêmes hex que le thème Power BI) ---------------
 BG_WINDOW   = "#0F1629"   # fond de fenêtre (= fond de page du rapport)
@@ -48,6 +49,18 @@ TITRE_PT = 11
 
 # rétro-compatibilité (ancien accent rose de ChopChopRapport)
 HOT_PINK = ACCENT
+
+
+@contextmanager
+def curseur_attente(titre="Traitement en cours…"):
+    """Nomme une opération synchrone et rétablit le curseur, même en cas d'erreur."""
+    gestion = getattr(QApplication.instance(), "_attente_pbidouille", None)
+    QApplication.setOverrideCursor(Qt.WaitCursor)
+    try:
+        with gestion.operation(titre) if gestion is not None else nullcontext():
+            yield
+    finally:
+        QApplication.restoreOverrideCursor()
 
 
 def emoji_icon(emoji: str) -> QIcon:

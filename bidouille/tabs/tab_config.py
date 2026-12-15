@@ -58,12 +58,14 @@ from qtpy.QtWidgets import (
 import demarrage
 from core import model_reader
 from core.journal import Journal
+from tabs.dialog_catalogue import CatalogueDialog, decaler, enumerer, touche_suppr
 from core.project import ecrire_reglage, lire_reglage
 from core.theme import (ACCENT, BLUE, RED, YELLOW, TEXT_DIM, TEXT_MUTED,
                         Separateur, bouton_en_attente,
                         checkable_list_stylesheet, police_code,
                         rangee_transparente)
 from tabs.tab_model import ModelTab
+from tabs.fp_libelles import EditeurLibelles
 from tabs.fp_tables import EditeurTablesParametre
 from tabs.dialog_guide import bouton_schema
 from tabs.arbre_mesures import ArbreMesures
@@ -100,60 +102,19 @@ PLACEHOLDER_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
 # C'est la partie qu'on vient vérifier : elle doit sauter aux yeux.
 COULEURS_APERCU = {"etiquette": TEXT_MUTED, "racine": TEXT_DIM,
                    "branche": BLUE, "variation": ACCENT}
+CHEVRON_RE = re.compile(r"<<(.*?)>>")
 JETON_NOM = re.compile(r"\{(base|kpi|variation|branch)\}")
 
-# jetons <<…>> INTÉGRÉS : ceux de l'ancien réglage kpiTables. Tirés du
-# moteur lui-même, pour ne pas diverger de ce qu'il sait remplacer.
-JETONS_PORTEE = frozenset(gm.kpi_table_tokens(["t"]))
-EACH_DEBUT = re.compile(r"<<each\s")
+def reperer_jetons(texte: str, accolades, chevrons):
+    """Les jetons d'un texte DAX : [(début, fin, genre, connu)].
 
-
-def reperer_jetons(texte: str, accolades, chevrons, dans_each=False):
-    """Les jetons d'un texte DAX : ([(début, fin, genre, connu)], état).
-
-    genre : « accolade » ({base}), « chevron » (<<label>>, un attribut codé
-    en dur ou un jeton de portée), « each » (les bornes de <<each … >>).
-    `état` dit si le texte s'arrête DANS un <<each … >> — il peut courir
-    sur plusieurs lignes, et le surligneur travaille ligne par ligne.
-
-    Dans un <<each … >>, {table} est connu : c'est le jeton que le moteur
-    y remplace, table par table (cf. generate_measures.expand_each).
-    « { ad } » avec espaces reste un constructeur de table DAX : ignoré."""
-    spans, zones = [], []
-    pos, n = 0, len(texte)
-    if dans_each:                    # suite d'un <<each ouvert plus haut
-        f = texte.find(">>")
-        if f < 0:
-            zones.append((0, n))
-            pos = n
-        else:
-            zones.append((0, f))
-            spans.append((f, f + 2, "each", True))
-            pos, dans_each = f + 2, False
-    while pos < n:
-        d = texte.find("<<", pos)
-        if d < 0:
-            break
-        m = EACH_DEBUT.match(texte, d)
-        f = texte.find(">>", d + 2)
-        if m:
-            spans.append((d, m.end(), "each", True))
-            if f < 0:
-                zones.append((m.end(), n))
-                dans_each = True
-                break
-            zones.append((m.end(), f))
-            spans.append((f, f + 2, "each", True))
-        else:
-            if f < 0:
-                break                # « << » sans fermeture : pas un jeton
-            spans.append((d, f + 2, "chevron", texte[d + 2:f] in chevrons))
-        pos = f + 2
-    for m in PLACEHOLDER_RE.finditer(texte):
-        dedans = any(a <= m.start() < b for a, b in zones)
-        connu = m.group(1) in accolades or (dedans and m.group(1) == "table")
-        spans.append((m.start(), m.end(), "accolade", connu))
-    return spans, dans_each
+    genre : « accolade » ({base}) ou « chevron » (<<label>>, un attribut codé
+    en dur). « { ad } » avec espaces est un constructeur de table DAX : ignoré."""
+    spans = [(m.start(), m.end(), "chevron", m.group(1) in chevrons)
+             for m in CHEVRON_RE.finditer(texte)]
+    spans += [(m.start(), m.end(), "accolade", m.group(1) in accolades)
+              for m in PLACEHOLDER_RE.finditer(texte)]
+    return spans
 
 
 def segments_nom(motif: str, base: list, valeurs: dict, style: str) -> list:
@@ -284,11 +245,10 @@ class SurligneurJetons(QSyntaxHighlighter):
     def __init__(self, document):
         super().__init__(document)
         self.accolades = frozenset(KNOWN_PLACEHOLDERS)
-        self.chevrons = frozenset(JETONS_PORTEE)
+        self.chevrons = frozenset()
         self._formats = {}
         for cle, couleur in ((("accolade", True), BLUE),
-                             (("chevron", True), ACCENT),
-                             (("each", True), ACCENT)):
+                             (("chevron", True), ACCENT)):
             f = QTextCharFormat()
             f.setForeground(QColor(couleur))
             f.setFontWeight(QFont.Bold)
@@ -298,24 +258,21 @@ class SurligneurJetons(QSyntaxHighlighter):
         inconnu.setFontWeight(QFont.Bold)
         inconnu.setUnderlineStyle(QTextCharFormat.SpellCheckUnderline)
         inconnu.setUnderlineColor(QColor(RED))
-        for genre in ("accolade", "chevron", "each"):
+        for genre in ("accolade", "chevron"):
             self._formats[(genre, False)] = inconnu
 
     def definir_chevrons(self, labels) -> None:
-        """Les <<labels>> connus : ceux de la portée + ceux déclarés dans
-        « Attributs codés en dur ». Ne recolore que s'ils ont changé."""
-        nouveaux = frozenset(JETONS_PORTEE) | frozenset(labels)
+        """Les <<labels>> connus : ceux déclarés dans « Attributs codés en
+        dur ». Ne recolore que s'ils ont changé."""
+        nouveaux = frozenset(labels)
         if nouveaux != self.chevrons:
             self.chevrons = nouveaux
             self.rehighlight()
 
     def highlightBlock(self, texte):
-        spans, dans_each = reperer_jetons(
-            texte, self.accolades, self.chevrons,
-            self.previousBlockState() == 1)
-        for d, f, genre, connu in spans:
+        for d, f, genre, connu in reperer_jetons(
+                texte, self.accolades, self.chevrons):
             self.setFormat(d, f - d, self._formats[(genre, connu)])
-        self.setCurrentBlockState(1 if dans_each else 0)
 
 
 class DaxEdit(QPlainTextEdit):
@@ -420,6 +377,7 @@ class ConfigTab(QWidget):
         self.project = None
         self._config: dict = {}
         self._current: str | None = None   # id de la variation affichée
+        self._cache_mesures: tuple = (None, ({}, []))   # cf. _mesures_du_modele
         self._loading = False              # évite les signaux pendant le peuplement
         self._dirty = False
         # branche -> set des variations qu'elle N'applique PAS : une variation
@@ -534,7 +492,12 @@ class ConfigTab(QWidget):
         lv = QVBoxLayout(left)
         lv.setContentsMargins(0, 0, 0, 0)
         self.lst = QListWidget()
+        self.lst.setSelectionMode(QListWidget.ExtendedSelection)
+        self.lst.setToolTip("Maj + clic : toute une plage. Ctrl + clic : une de plus.\n"
+                            "Ctrl + A : toutes. Suppr : supprimer la sélection.")
         self.lst.currentTextChanged.connect(self._on_select)
+        self.lst.itemSelectionChanged.connect(self._maj_boutons_variations)
+        touche_suppr(self.lst, self._delete)
         lv.addWidget(self.lst, 1)
         self.lbl_catalogue = QLabel("")
         self.lbl_catalogue.setWordWrap(True)
@@ -578,17 +541,21 @@ class ConfigTab(QWidget):
             b = QPushButton(label)
             b.clicked.connect(slot)
             row1.addWidget(b)
+        self.btn_dupliquer = b
         lv.addLayout(row1)
         row2 = QHBoxLayout()
-        for label, slot in (("Renommer", self._rename), ("Supprimer", self._delete)):
-            b = QPushButton(label)
-            b.clicked.connect(slot)
-            row2.addWidget(b)
+        self.btn_renommer = QPushButton("Renommer")
+        self.btn_renommer.clicked.connect(self._rename)
+        self.btn_supprimer = QPushButton("Supprimer")
+        self.btn_supprimer.setToolTip("Supprime toutes les variations sélectionnées (touche Suppr).")
+        self.btn_supprimer.clicked.connect(self._delete)
+        row2.addWidget(self.btn_renommer)
+        row2.addWidget(self.btn_supprimer)
         lv.addLayout(row2)
         row3 = QHBoxLayout()
         for label, delta in (("↑ Monter", -1), ("↓ Descendre", 1)):
             b = QPushButton(label)
-            b.setToolTip("Réordonne les variations. L'ordre pilote l'ordre des\n"
+            b.setToolTip("Déplace la sélection. L'ordre pilote l'ordre des\n"
                          "calculs dans le paramètre de champ (et la génération).")
             b.clicked.connect(lambda _=False, d=delta: self._move(d))
             row3.addWidget(b)
@@ -671,7 +638,7 @@ class ConfigTab(QWidget):
                 "Vide = le displayFolderPattern des settings. Placeholders : "
                 "{folder} {baseFolder} {variation} {kpi} {branch}.\n"
                 "Dossiers rangés PAR ICP (⚙ Réglages → Génération) : {baseFolder}\n"
-                "y est le dossier de l'ICP (_indicateurs\\Weight), pour que la\n"
+                "y est le dossier de l'ICP (_indicateurs\\_Weight), pour que la\n"
                 "mesure reste avec son ICP."),
         self.cmb_folder_var = QComboBox()   # non éditable : ids existants
         add_row("folderVariation :", self.cmb_folder_var,
@@ -747,6 +714,22 @@ class ConfigTab(QWidget):
             "Sans effet si la branche recopie tout (⚙ Réglages → Branches," + chr(10) +
             "« Envelopper » décoché), ou si le DAX cite {branch} : écrite" + chr(10) +
             "pour la branche, la variation est alors toujours recopiée.")
+        self.chk_icp = QCheckBox("aussi une mesure « ICP choisi »")
+        self.chk_icp.setToolTip(
+            "Génère en plus UNE mesure qui renvoie celle de l'ICP choisi" + chr(10) +
+            "dans les segments : « ICP choisi CF YoY % » vaut [Weight CF YoY %]" + chr(10) +
+            "quand Weight est choisi, [Body Fat % CF YoY %] pour Body Fat %…" + chr(10) +
+            "Une par Calcul et par branche, cibles comprises." + chr(10) + chr(10) +
+            "Pour une règle de couleur qui ne vise aucune série, comme la" + chr(10) +
+            "colonne unique d'un graphique combiné : Desktop l'écrit « pour" + chr(10) +
+            "toutes les catégories », la propagation ne peut pas la copier par" + chr(10) +
+            "ICP, et elle garderait la couleur de l'ICP sur lequel on l'a posée." + chr(10) +
+            "Avec cette mesure, une seule règle suffit pour tous les ICP." + chr(10) + chr(10) +
+            "Rien n'est recalculé : chaque ICP garde SA mesure, donc ses propres" + chr(10) +
+            "réglages, à commencer par le sens de sa couleur (<<direction>>)." + chr(10) + chr(10) +
+            "Les colonnes qui disent l'ICP choisi se règlent dans ⚙ Réglages →" + chr(10) +
+            "Paramètres de champ → Réglages communs. Défaut : la colonne ICP de" + chr(10) +
+            "chaque table paramètre générée.")
         pour = QHBoxLayout()
         pour.addWidget(self.chk_kpi)
         pour.addSpacing(12)
@@ -754,6 +737,7 @@ class ConfigTab(QWidget):
         pour.addStretch()
         pleine(pour)
         pleine(self.chk_wrap)
+        pleine(self.chk_icp)
 
         kinds = QHBoxLayout()
         kinds.setContentsMargins(0, 0, 0, 0)
@@ -914,13 +898,15 @@ class ConfigTab(QWidget):
         self.chk_kpi.stateChanged.connect(self._on_edit)
         self.chk_wrap.stateChanged.connect(self._on_edit)
         self.chk_cible.stateChanged.connect(self._on_edit)
+        self.chk_icp.stateChanged.connect(self._on_edit)
         return w
 
     def _build_parametres_tab(self) -> QWidget:
-        """Mesures → Paramètres de champ : en haut l'éditeur des tables (la
-        liste, les réglages de la table choisie, les réglages communs), en
-        bas ce qu'elles contiendront (cf. ApercuParametres), recalculé à
-        chaque réglage."""
+        """Mesures → Paramètres de champ. À gauche, la liste des tables ; à
+        droite, une page par sujet, toujours atteignable : la table choisie
+        (ses réglages, et dessous ce qu'elle contiendra), les ICP de toutes
+        les tables, les réglages communs, les libellés des calculs. L'aperçu
+        (cf. ApercuParametres) se recalcule à chaque réglage."""
 
         def line(tip=None):
             e = QLineEdit()
@@ -952,22 +938,26 @@ class ConfigTab(QWidget):
         self.g_lkp_table = line("Table du LOOKUPVALUE des libellés (ex. TD_Indicateurs).")
         self.g_lkp_key = line("Colonne clé = nom de la mesure (ex. mesure).")
         self.g_lkp_label = line("Colonne du libellé affiché (ex. libelle_indicateur).")
-        gb_fp = self._form_group("Paramètres de champ", [
-            (None, self.g_fp_enabled,
-             "Coché : les tables de la liste sont créées ou mises à jour à\n"
-             "chaque génération.\n"
-             "Décoché : le générateur n'y touche plus, elles restent dans le\n"
-             "modèle telles quelles."),
-            (None, self.g_fp_tables, None),
-        ], resume="Les tables qu'un segment utilise pour choisir ce qu'un visuel "
-                  "affiche. Autant de tables qu'il en faut, chacune avec ses "
-                  "réglages : ce qu'affichent ses rangées, et ce qu'elle garde.")
-        communs = self._form_group("Réglages communs à toutes les tables", [
+        self.g_fp_relier = check("Relier la colonne ICP de chaque table à cette table")
+        self.g_fp_td = check("Créer et relier TD_Calculs et TD_Calculs_Branches")
+        self.g_fp_libelles = EditeurLibelles()
+        self.g_fp_libelles.changed.connect(self._mark_dirty)
+        self.g_fp_libelles.changed.connect(self._fp_change)
+        self.g_icp_colonnes = line("Colonnes qui disent l'ICP choisi, séparées par ;")
+        self.g_icp_prefixe = line("Début du nom des mesures « ICP choisi ».")
+        self.g_icp_prefixe.setPlaceholderText(gm.ICP_CHOISI_DEFAUT)
+        aide_generer = (
+            "Coché : les tables de la liste sont créées ou mises à jour à\n"
+            "chaque génération.\n"
+            "Décoché : le générateur n'y touche plus, elles restent dans le\n"
+            "modèle telles quelles.")
+        self.g_fp_enabled.setToolTip(aide_generer)
+        gb_cols = self._form_group("Colonnes et valeurs des tables paramètre", [
             ("Colonne ICP :", self.g_fp_kpiColumn,
-             "Nom de la colonne (cachée) qui porte l'ICP dans chaque table\n"
-             "paramètre : le nom de sa mesure de base. C'est la CLÉ : la relier à\n"
-             "TD_KPI pour filtrer par ICP :\n"
-             "   TD_KPI[mesure] → P_Indicateurs_…[Indicateur]\n\n"
+             "Nom de la colonne qui porte l'ICP dans chaque table paramètre :\n"
+             "le nom de sa mesure de base. C'est la CLÉ qui la relie à la table\n"
+             "des libellés (voir la case plus bas) :\n"
+             "   TD_Indicateurs[mesure] → P_Indicateurs_…[Indicateur]\n\n"
              "Défaut : Indicateur."),
             ("Colonne Calcul :", self.g_fp_calcColumn,
              "Nom de la colonne qui porte le CALCUL (Réel, PY, 7d avg…),\n"
@@ -987,27 +977,61 @@ class ConfigTab(QWidget):
              "branche.\n\n"
              "Ex. Réel → un segment Branche propose Réel et YTD.\n"
              "Vide = Base."),
+        ], resume="Les mêmes dans toutes les tables de la liste.")
+        gb_lkp = self._form_group("Libellés des ICP et relations", [
             ("Libellés (table) :", self.g_lkp_table,
-             "Table de CORRESPONDANCE ICP → libellé, pour les tables « par ICP »\n"
-             "(case libellé) et « mixtes ». Le libellé y est lu par\n"
-             "LOOKUPVALUE, dans le DAX des tables paramètre.\n\n"
+             "Table de CORRESPONDANCE ICP → libellé, là où une table affiche\n"
+             "l'ICP. Le libellé y est lu par LOOKUPVALUE, dans le DAX des\n"
+             "tables paramètre.\n\n"
              "Ex. TD_Indicateurs"),
             ("Libellés (colonne clé) :", self.g_lkp_key,
              "Colonne de cette table qui contient le NOM DE LA MESURE de l'ICP :\n"
              "la clé de recherche.\n\n"
              "Ex. mesure"),
-            ("Libellés (colonne affichée) :", self.g_lkp_label,
-             "Colonne de cette table qui contient le LIBELLÉ affiché.\n\n"
+            ("Libellés (colonne commune) :", self.g_lkp_label,
+             "Colonne de cette table qui contient le LIBELLÉ affiché, pour les\n"
+             "tables qui n'en choisissent pas une autre (« Table choisie »,\n"
+             "« L'ICP s'affiche par »).\n\n"
              "Ex. libelle_indicateur → « Poids » pour Weight"),
+            (None, self.g_fp_relier,
+             "Coché : à la génération, la colonne ICP de chaque table paramètre\n"
+             "est reliée à la colonne clé de la table des libellés, comme une\n"
+             "relation créée dans Desktop (plusieurs-à-un, la table des ICP\n"
+             "filtre le paramètre) :\n"
+             "   TD_Indicateurs[mesure] → P_Indicateurs_…[Indicateur]\n\n"
+             "Une colonne qui a déjà une relation, même vers une autre table,\n"
+             "est laissée telle quelle.\n"
+             "La colonne clé ne doit pas avoir de doublon : sinon Power BI\n"
+             "refuse la relation au rechargement."),
+            (None, self.g_fp_td,
+             "Coché : la génération crée et tient à jour deux tables, reliées\n"
+             "aux colonnes Calcul et Branche de chaque table paramètre :\n"
+             "   TD_Calculs[Calcul] → P_Indicateurs_…[Calcul]\n"
+             "   TD_Calculs_Branches[Branche] → P_Indicateurs_…[Branche]\n"
+             "Un seul segment filtre alors toutes les tables paramètre.\n\n"
+             "TD_Calculs_Branches n'est créée que s'il y a au moins deux choix\n"
+             "(Réel et YTD, par exemple).\n"
+             "Une colonne qui a déjà une relation est laissée telle quelle, et\n"
+             "une table faite à la main sous ce nom aussi.\n"
+             "Décoché : rien n'est créé ni mis à jour, rien n'est supprimé."),
         ])
-        rang_communs = QHBoxLayout()
-        rang_communs.addWidget(
-            self._collapsible("Réglages communs (noms de colonnes, libellés)", communs))
-        rang_communs.addStretch()
-        rang_communs.addWidget(bouton_schema(self, "parametres"))
-        gb_fp.layout().addLayout(rang_communs, gb_fp.layout().rowCount(), 0, 1, 3)
-        gb_fp.layout().addWidget(communs, gb_fp.layout().rowCount(), 0, 1, 3)
-
+        gb_icp = self._form_group("Mesures « ICP choisi »", [
+            ("ICP choisi, colonnes :", self.g_icp_colonnes,
+             "Pour les mesures « ICP choisi » (case d'une variation) : les\n"
+             "colonnes où un segment choisit l'ICP, séparées par ;\n"
+             "   'P_Indicateurs'[Indicateur]; 'TD_KPI'[mesure]\n"
+             "La première filtrée sur un seul ICP l'emporte. Une colonne peut\n"
+             "porter le nom de la mesure de l'ICP ou son libellé.\n\n"
+             "Une colonne absente du modèle est écartée à la génération (et\n"
+             "le journal le dit) : elle rendrait le modèle impossible à ouvrir.\n\n"
+             "Vide = la colonne ICP de chaque table paramètre générée."),
+            ("ICP choisi, préfixe :", self.g_icp_prefixe,
+             "Début du nom de ces mesures, et de leur dossier :\n"
+             "   ICP choisi CF YoY %   dans  _ICP choisi\n"
+             "Il ne doit pas commencer par le nom d'un ICP : la propagation\n"
+             "prendrait ces mesures pour les siennes.\n\n"
+             "Vide = " + gm.ICP_CHOISI_DEFAUT + "."),
+        ])
         self.g_fp_tables.changed.connect(self._fp_change)
 
         self.apercu_fp = ApercuParametres()
@@ -1019,17 +1043,39 @@ class ConfigTab(QWidget):
         self._minuterie_fp.setInterval(300)
         self._minuterie_fp.timeout.connect(self._rafraichir_parametres)
 
-        haut = QScrollArea()
-        haut.setWidgetResizable(True)
-        haut.setFrameShape(QFrame.NoFrame)
-        haut.setWidget(gb_fp)
-        split = QSplitter(Qt.Vertical)
-        split.setChildrenCollapsible(False)
-        split.addWidget(haut)
-        split.addWidget(self.apercu_fp)
-        split.setStretchFactor(0, 2)
-        split.setStretchFactor(1, 3)
-        return split
+        def defilant(*widgets):
+            """Les `widgets` l'un sous l'autre, dans une zone qui défile."""
+            dedans = QWidget()
+            lay = QVBoxLayout(dedans)
+            for w in widgets:
+                lay.addWidget(w)
+            lay.addStretch()
+            zone = QScrollArea()
+            zone.setWidgetResizable(True)
+            zone.setFrameShape(QFrame.NoFrame)
+            zone.setWidget(dedans)
+            return zone
+
+        ed = self.g_fp_tables
+        ed.page_table.layout().addWidget(self.apercu_fp.bloc_contenu, 1)
+        ed.pages.addTab(self.apercu_fp.bloc_matrice, "ICP par table")
+        ed.pages.addTab(defilant(gb_cols, gb_lkp, gb_icp), "Réglages communs")
+        page_lib = QWidget()
+        QVBoxLayout(page_lib).addWidget(self.g_fp_libelles)
+        ed.pages.addTab(page_lib, "Libellés des calculs")
+
+        page = QWidget()
+        v = QVBoxLayout(page)
+        tete = QHBoxLayout()
+        tete.addWidget(self.g_fp_enabled)
+        tete.addWidget(self._help("Générer les tables paramètre de champ", aide_generer))
+        tete.addWidget(self._resume("Les tables qu'un segment utilise pour choisir ce "
+                                    "qu'un visuel affiche."), 1)
+        tete.addWidget(bouton_schema(self, "parametres"))
+        v.addLayout(tete)
+        v.addWidget(ed, 1)
+        v.addWidget(self.apercu_fp)
+        return page
 
     def _fp_change(self, *_) -> None:
         """Un réglage a bougé : l'aperçu se recalcule un instant plus tard."""
@@ -1041,6 +1087,8 @@ class ConfigTab(QWidget):
         self.apercu_fp.montrer_table(it.text() if it else "")
 
     def _fp_choisir_table(self, nom) -> None:
+        # un clic dans « ICP par table » : sa table s'ouvre
+        self.g_fp_tables.pages.setCurrentWidget(self.g_fp_tables.page_table)
         liste = self.g_fp_tables.liste
         for i in range(liste.count()):
             if liste.item(i).text() == nom and liste.currentRow() != i:
@@ -1066,8 +1114,32 @@ class ConfigTab(QWidget):
         self.g_lkp_table.setText(lkp.get("table", "") or "")
         self.g_lkp_key.setText(lkp.get("keyColumn", "") or "")
         self.g_lkp_label.setText(lkp.get("labelColumn", "") or "")
+        self._fp_colonnes_libelle()
+        self.g_fp_relier.setChecked(bool(fp.get("relateKpiColumn", True)))
+        self.g_fp_td.setChecked(bool(fp.get("calcTables", True)))
+        self.g_fp_libelles.load(fp.get("tdLabels"))
+        icp = self._config.get("selectedKpi") or {}
+        self.g_icp_colonnes.setText("; ".join(str(c) for c in (icp.get("columns") or [])))
+        self.g_icp_prefixe.setText(str(icp.get("prefix") or ""))
 
         self._loading = False
+
+    def _fp_colonnes_libelle(self) -> None:
+        """Ce que « L'ICP s'affiche par » propose : toutes les colonnes de la
+        table de correspondance telles que le MODÈLE les connaît (le
+        LOOKUPVALUE les y lit) ; la clé y donne le nom de la mesure."""
+        table = self.g_lkp_table.text().strip() or "TD_Indicateurs"
+        cle = self.g_lkp_key.text().strip() or "mesure"
+        colonnes: dict = {}
+        if self.project and self.project.model_dir:
+            try:
+                colonnes = gm.colonnes_table(
+                    self.project.model_dir / "definition" / "tables", table)
+            except (OSError, UnicodeDecodeError):
+                colonnes = {}
+        self.g_fp_tables.set_colonnes(
+            self.g_lkp_label.text().strip() or "libelle_indicateur",
+            list(colonnes), cle)
 
     def _commit_fp(self) -> None:
         self._fp_vers(self._config)
@@ -1107,6 +1179,30 @@ class ConfigTab(QWidget):
                 fp["kpiLabelLookup"] = lkp
             else:
                 fp.pop("kpiLabelLookup", None)
+            # coché est le défaut : seul « non » s'écrit
+            if self.g_fp_relier.isChecked():
+                fp.pop("relateKpiColumn", None)
+            else:
+                fp["relateKpiColumn"] = False
+            if self.g_fp_td.isChecked():
+                fp.pop("calcTables", None)
+            else:
+                fp["calcTables"] = False
+            fset("tdLabels", self.g_fp_libelles.libelles())
+        # les mesures « ICP choisi » : leurs réglages vivent à part, ils ne
+        # dépendent pas des tables paramètre (une colonne de segment suffit)
+        icp = dict(config.get("selectedKpi") or {})
+        colonnes = [c.strip() for c in self.g_icp_colonnes.text().split(";") if c.strip()]
+        for cle, val in (("columns", colonnes),
+                         ("prefix", self.g_icp_prefixe.text().strip())):
+            if val:
+                icp[cle] = val
+            else:
+                icp.pop(cle, None)
+        if icp:
+            config["selectedKpi"] = icp
+        else:
+            config.pop("selectedKpi", None)
 
     def _rafraichir_parametres(self) -> None:
         """L'aperçu des tables : la génération à blanc sur une COPIE du
@@ -1116,6 +1212,7 @@ class ConfigTab(QWidget):
             self.apercu_fp.erreur((self.project and self.project.sans_modele)
                                   or "Aucun modèle : ouvrir un projet .pbip.")
             return
+        self._fp_colonnes_libelle()
         cfg = copy.deepcopy(self._config)
         self._fp_vers(cfg)
         avis: list = []
@@ -1128,7 +1225,8 @@ class ConfigTab(QWidget):
         try:
             st = gm.generate(self.project.model_dir, cfg, dry_run=True,
                              remove_orphans=False, log=log,
-                             cache_excel=self._cache_excel)
+                             cache_excel=self._cache_excel,
+                             project_dir=self.project.folder)
         except SystemExit as e:
             self.apercu_fp.erreur("Aperçu impossible : " + str(e))
             return
@@ -1136,6 +1234,7 @@ class ConfigTab(QWidget):
             self.apercu_fp.erreur(f"Aperçu impossible : {type(e).__name__} : {e}")
             return
         avis += [x for x in st.get("fp_statuses") or [] if x.startswith("⚠")]
+        self.g_fp_libelles.set_valeurs(st.get("td_valeurs"))
         self.apercu_fp.afficher(st.get("parametres") or [],
                                 st.get("parametres_colonnes"),
                                 st.get("parametres_actifs", True), avis)
@@ -1170,26 +1269,6 @@ class ConfigTab(QWidget):
         b.setToolTip(texte)
         b.clicked.connect(lambda: QMessageBox.information(self, titre, texte))
         return b
-
-    def _collapsible(self, titre, inner) -> QToolButton:
-        """Bouton-flèche qui montre/cache `inner`, replié au départ. Pour les
-        aide-mémoire qu'on consulte ponctuellement sans vouloir les garder à
-        l'écran."""
-        btn = QToolButton()
-        btn.setText(titre)
-        btn.setCheckable(True)
-        btn.setAutoRaise(True)
-        btn.setArrowType(Qt.RightArrow)
-        btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        btn.setStyleSheet(f"QToolButton {{ border: none; color: {TEXT_DIM}; }}")
-        inner.setVisible(False)
-
-        def toggle(on):
-            btn.setArrowType(Qt.DownArrow if on else Qt.RightArrow)
-            inner.setVisible(on)
-
-        btn.toggled.connect(toggle)
-        return btn
 
     def _resume(self, texte) -> QLabel:
         """Une phrase, en tête d'un groupe : À QUOI il sert. Le détail de
@@ -1288,7 +1367,7 @@ class ConfigTab(QWidget):
         self.g_folderLayout = QComboBox()
         self.g_folderLayout.addItem("par variation : _indicateurs\\_7d avg\\Weight 7d avg",
                                     "variation")
-        self.g_folderLayout.addItem("par ICP : _indicateurs\\Weight\\Weight 7d avg", "kpi")
+        self.g_folderLayout.addItem("par ICP : _indicateurs\\_Weight\\Weight 7d avg", "kpi")
         self.g_folderLayout.currentIndexChanged.connect(self._on_folder_layout)
         self.g_overwrite = check("overwriteExisting : réécrit les mesures générées existantes")
         self.g_removeOrphans = check("removeOrphans : supprime les mesures générées absentes du config")
@@ -1418,11 +1497,12 @@ class ConfigTab(QWidget):
              "   _indicateurs\\__YTD\\_7d avg\\Weight YTD 7d avg\n"
              "Les deux motifs ci-dessous décident des noms.\n\n"
              "PAR ICP : un dossier par ICP, la base restant dehors ; dedans,\n"
-             "toutes ses variations et un dossier par branche :\n"
+             "toutes ses variations et un dossier par branche. Le « _ »\n"
+             "garde les dossiers ensemble, à part des mesures :\n"
              "   _indicateurs\\Weight\n"
-             "   _indicateurs\\Weight\\Weight 7d avg\n"
-             "   _indicateurs\\Weight\\YTD\\Weight YTD\n"
-             "   _indicateurs\\Weight\\YTD\\Weight YTD 7d avg\n"
+             "   _indicateurs\\_Weight\\Weight 7d avg\n"
+             "   _indicateurs\\_Weight\\__YTD\\Weight YTD\n"
+             "   _indicateurs\\_Weight\\__YTD\\Weight YTD 7d avg\n"
              "Les motifs ci-dessous sont alors ignorés.\n\n"
              "Changer de rangement DÉPLACE les mesures déjà générées à la\n"
              "prochaine génération (elles sont « modifiées », rien n'est\n"
@@ -1577,6 +1657,22 @@ class ConfigTab(QWidget):
         self.g_branches.setMinimumHeight(160)
         self.g_branches.itemChanged.connect(self._on_branch_toggle)
         gauche.addWidget(self.g_branches, 1)
+        aide_hors = (
+            "Le nom que montre un segment posé sur\n"
+            "TD_Calculs_Branches[Libellé] pour ce qui n'est dans AUCUNE\n"
+            "branche (le Réel), par exemple « Période ».\n\n"
+            "La colonne Branche des tables paramètre garde sa valeur\n"
+            "(Paramètres de champ → Réglages communs → Branche « hors\n"
+            "branche »).\n\n"
+            "Vide = cette valeur.")
+        hors_l = QHBoxLayout()
+        hors_l.addWidget(QLabel("Hors branche, nom dans le segment :"))
+        self.g_nobranch_label = QLineEdit()
+        self.g_nobranch_label.setToolTip(aide_hors)
+        self.g_nobranch_label.textChanged.connect(self._mark_dirty)
+        hors_l.addWidget(self.g_nobranch_label, 1)
+        hors_l.addWidget(self._help("Hors branche, nom dans le segment", aide_hors))
+        gauche.addLayout(hors_l)
 
         # ce que la branche choisie APPLIQUE : toutes les variations, sauf
         # celles qu'on décoche
@@ -1588,6 +1684,20 @@ class ConfigTab(QWidget):
         self.g_branch_pick.currentIndexChanged.connect(self._on_branch_pick)
         pick.addWidget(self.g_branch_pick, 1)
         droite.addLayout(pick)
+        aide_label = (
+            "Le nom que montre un segment posé sur\n"
+            "TD_Calculs_Branches[Libellé], par exemple « Cumulatif » pour YTD.\n\n"
+            "Partout ailleurs la branche garde son nom : mesures (Weight YTD),\n"
+            "dossiers, colonne Branche des tables paramètre.\n\n"
+            "Vide = le nom de la branche.")
+        label_l = QHBoxLayout()
+        label_l.addWidget(QLabel("Nom dans le segment :"))
+        self.g_branch_label = QLineEdit()
+        self.g_branch_label.setToolTip(aide_label)
+        self.g_branch_label.textChanged.connect(self._on_branch_label_changed)
+        label_l.addWidget(self.g_branch_label, 1)
+        label_l.addWidget(self._help("Nom dans le segment", aide_label))
+        droite.addLayout(label_l)
         note2 = QLabel("Les variations que cette branche applique. Toutes le sont par "
                        "défaut, et une variation ajoutée plus tard aussi : décocher celles "
                        "à exclure, ex. une cible autonome en {kpi} qui n'a pas à être "
@@ -1815,7 +1925,8 @@ class ConfigTab(QWidget):
         try:
             st = gm.generate(self.project.model_dir, copy.deepcopy(self._config),
                              dry_run=True, remove_orphans=False, log=log,
-                             cache_excel=self._cache_excel)
+                             cache_excel=self._cache_excel,
+                             project_dir=self.project.folder)
         except SystemExit as e:
             self.arbre_mesures.erreur("Aperçu impossible : " + str(e))
             return
@@ -1867,6 +1978,12 @@ class ConfigTab(QWidget):
                                     spec.get("calcul", "") or "Cible")
 
         self._load_branches()
+        hors = self._config.get("noBranch")
+        self.g_nobranch_label.setText(str((hors or {}).get("label") or "")
+                                      if isinstance(hors, dict) else "")
+        valeur = ((self._config.get("fieldParameter") or {}).get("noBranchLabel")
+                  or "Base")
+        self.g_nobranch_label.setPlaceholderText(f"vide = {valeur}")
         self._loading = False
 
     def _load_branches(self):
@@ -1894,12 +2011,16 @@ class ConfigTab(QWidget):
         # L'ancien format (liste blanche « variations ») se lit avec la même
         # règle que la génération, et sera réécrit en exclusions
         self._branch_exclu = {}
+        self._branch_label = {}
         self._branch_wrap = {
             b: str((bval or {}).get("wrap") or "")
             for b, bval in branches.items() if isinstance(bval, dict)}
         self._branch_subst = {
             b: bool(isinstance(bval, dict) and bval.get("substitution"))
             for b, bval in branches.items()}
+        self._branch_label = {
+            b: str((bval or {}).get("label") or "")
+            for b, bval in branches.items() if isinstance(bval, dict)}
         for b, bval in branches.items():
             appliquees = set(gm.variations_de_branche(b, bval, self._variations()))
             self._branch_exclu[b] = set(self._applicable_vars(b)) - appliquees
@@ -1944,6 +2065,11 @@ class ConfigTab(QWidget):
             self.g_branch_restrict.blockSignals(True)
             self.g_branch_restrict.clear()
             self.g_branch_restrict.blockSignals(False)
+        self.g_branch_label.setEnabled(bool(branch_ids))
+        if not branch_ids:
+            self.g_branch_label.blockSignals(True)
+            self.g_branch_label.clear()
+            self.g_branch_label.blockSignals(False)
 
     def _show_branch_restrict(self, branch_id):
         self._branch_pick_current = branch_id
@@ -1964,6 +2090,10 @@ class ConfigTab(QWidget):
             f"le DAX de {branch_id} ne cite pas {{baseRef}} : écrire le patron, "
             "ex. CALCULATE({variationRef}, DATESYTD({date}))")
         self.g_branch_wrap.blockSignals(False)
+        self.g_branch_label.blockSignals(True)
+        self.g_branch_label.setText(self._branch_label.get(branch_id, ""))
+        self.g_branch_label.setPlaceholderText(f"vide = {branch_id}")
+        self.g_branch_label.blockSignals(False)
         self.g_branch_envelopper.blockSignals(True)
         self.g_branch_envelopper.setChecked(not self._branch_subst.get(branch_id, False))
         self.g_branch_envelopper.blockSignals(False)
@@ -1986,6 +2116,15 @@ class ConfigTab(QWidget):
         }
         self._branch_wrap[b] = self.g_branch_wrap.text().strip()
         self._branch_subst[b] = not self.g_branch_envelopper.isChecked()
+        self._branch_label[b] = self.g_branch_label.text().strip()
+
+    def _on_branch_label_changed(self, *_):
+        if self._loading:
+            return
+        if self._branch_pick_current:
+            self._branch_label[self._branch_pick_current] = \
+                self.g_branch_label.text().strip()
+        self._mark_dirty()
 
     def _on_branch_envelopper(self, *_):
         b = self._branch_pick_current
@@ -2053,10 +2192,11 @@ class ConfigTab(QWidget):
             self._config.pop("indicateursXlsx", None)
         # les anciennes surcharges locales ne sont plus écrites
         for bloc, cle in (("hardcodedAttributes", "xlsx"),
-                          ("hardcodedAttributes", "keyColumn"),
-                          ("kpiTables", "xlsx"), ("kpiTables", "keyColumn")):
+                          ("hardcodedAttributes", "keyColumn")):
             if isinstance(self._config.get(bloc), dict):
                 self._config[bloc].pop(cle, None)
+        # l'ancienne « Portée par ICP » : plus lue, donc plus gardée
+        self._config.pop("kpiTables", None)
         s["overwriteExisting"] = self.g_overwrite.isChecked()
         s["removeOrphans"] = self.g_removeOrphans.isChecked()
         s["dryRun"] = self.g_dryRun.isChecked()
@@ -2133,6 +2273,10 @@ class ConfigTab(QWidget):
                 value["substitution"] = True
             else:
                 value.pop("substitution", None)
+            if self._branch_label.get(b):
+                value["label"] = self._branch_label[b]
+            else:
+                value.pop("label", None)
             # des EXCLUSIONS, jamais une liste blanche : une variation ajoutée
             # plus tard est appliquée d'office (l'ancienne clé est migrée)
             value.pop("variations", None)
@@ -2146,6 +2290,16 @@ class ConfigTab(QWidget):
             self._config["branches"] = new_branches
         else:
             self._config.pop("branches", None)
+        hors = self._config.get("noBranch")
+        hors = dict(hors) if isinstance(hors, dict) else {}
+        if self.g_nobranch_label.text().strip():
+            hors["label"] = self.g_nobranch_label.text().strip()
+        else:
+            hors.pop("label", None)
+        if hors:
+            self._config["noBranch"] = hors
+        else:
+            self._config.pop("noBranch", None)
 
     def _fp_vocabulaire(self) -> dict:
         """Ce que les filtres d'une table paramètre proposent : les KPI du
@@ -2323,7 +2477,8 @@ class ConfigTab(QWidget):
             return None
         config = self._config if config is None else config
         try:
-            _chemin, colonnes, bases = demarrage.td_pour_config(config, self.project.model_dir)
+            _chemin, colonnes, bases = demarrage.td_pour_config(
+                config, self.project.model_dir, self.project.folder)
         except (OSError, UnicodeDecodeError) as e:
             self.journal.erreur(f"Modèle illisible : {e}")
             return None
@@ -2452,7 +2607,6 @@ class ConfigTab(QWidget):
     def _ouvrir_biblio(self):
         """Pioche des variations dans la bibliothèque globale, ou y publie les
         siennes. Ce qui est importé entre DANS le config du rapport."""
-        from tabs.dialog_catalogue import CatalogueDialog
         dlg = CatalogueDialog(self._config, self._chemin_biblio(), self)
         dlg.exec_() if hasattr(dlg, "exec_") else dlg.exec()
         self._memoriser_biblio(dlg.chemin())
@@ -2469,7 +2623,21 @@ class ConfigTab(QWidget):
     def _variations(self) -> dict:
         return self._config.setdefault("variations", {})
 
-    def _populate_list(self, select: str | None = None):
+    def _choisies(self) -> list:
+        """Les variations sélectionnées, dans l'ordre de la liste."""
+        return [i.text() for i in sorted(self.lst.selectedItems(), key=self.lst.row)]
+
+    def _maj_boutons_variations(self):
+        """Dupliquer et Renommer visent UNE variation ; Supprimer dit combien."""
+        n = len(self.lst.selectedItems())
+        self.btn_dupliquer.setEnabled(n <= 1)
+        self.btn_renommer.setEnabled(n <= 1)
+        self.btn_supprimer.setEnabled(n > 0)
+        self.btn_supprimer.setText(f"Supprimer ({n})" if n > 1 else "Supprimer")
+
+    def _populate_list(self, select: str | None = None, choisies=()):
+        """Refait la liste. `select` : la variation affichée ; `choisies` :
+        la sélection à remettre, s'il y en a plusieurs."""
         self._loading = True
         self._current = None
         self.lst.clear()
@@ -2481,6 +2649,12 @@ class ConfigTab(QWidget):
             names = [self.lst.item(i).text() for i in range(self.lst.count())]
             target = select if select in names else names[0]
             self.lst.setCurrentRow(names.index(target))
+            if len(choisies) > 1:
+                for i, nom in enumerate(names):
+                    self.lst.item(i).setSelected(nom in choisies)
+        else:
+            self._load_form()      # plus rien à montrer : vider le formulaire
+        self._maj_boutons_variations()
 
     def _on_select(self, vid: str):
         if self._loading:
@@ -2518,6 +2692,7 @@ class ConfigTab(QWidget):
             self.chk_kpi.setChecked(True)
             self.chk_wrap.setChecked(True)
             self.chk_cible.setChecked(False)
+            self.chk_icp.setChecked(False)
             self.ed_dax.setPlainText("")
         else:
             self.ed_name.setText(v.get("namePattern", ""))
@@ -2531,6 +2706,7 @@ class ConfigTab(QWidget):
             self.chk_kpi.setChecked(bool(v.get("appliesToKpi", True)))
             self.chk_cible.setChecked(bool(v.get("appliesToCibles", False)))
             self.chk_wrap.setChecked(gm.enveloppable(v))
+            self.chk_icp.setChecked(bool(v.get(gm.CLE_ICP_CHOISI)))
             self._refresh_kind_items(v.get("appliesToFormats") or None)
             self.ed_exclude.setText(
                 ", ".join(v.get("excludeNameContains") or []))
@@ -2586,6 +2762,10 @@ class ConfigTab(QWidget):
             v["appliesToCibles"] = True
         else:
             v.pop("appliesToCibles", None)
+        if self.chk_icp.isChecked():
+            v[gm.CLE_ICP_CHOISI] = True
+        else:
+            v.pop(gm.CLE_ICP_CHOISI, None)
         # « tous » = aucun filtre : rien n'est alors écrit dans le config
         if self.cmb_kinds.all_checked():
             v.pop("appliesToFormats", None)
@@ -2650,36 +2830,55 @@ class ConfigTab(QWidget):
             self._populate_list(select=vid)
 
     def _move(self, delta: int):
-        """Déplace la variation courante d'un cran (l'ordre du dict = l'ordre
-        de génération et de tri dans le paramètre de champ)."""
-        if not self._current:
+        """Déplace la sélection d'un cran (l'ordre du dict = l'ordre de
+        génération et de tri dans le paramètre de champ). Un bloc se déplace
+        d'un seul tenant et s'arrête au bord."""
+        choisies = self._choisies()
+        if not choisies:
             return
         self._commit_form()
         old = self._variations()
-        vids = list(old.keys())
-        i = vids.index(self._current)
-        j = i + delta
-        if j < 0 or j >= len(vids):
+        vids = decaler(list(old), choisies, delta)
+        if vids == list(old):
             return
-        vids[i], vids[j] = vids[j], vids[i]
         self._config["variations"] = {v: old[v] for v in vids}
         self._set_dirty(True)
-        self._populate_list(select=self._current)
+        self._populate_list(select=self._current, choisies=choisies)
 
     def _delete(self):
-        if not self._current:
+        """Supprime TOUTES les variations sélectionnées, avec une seule question."""
+        ids = self._choisies()
+        if not ids:
             return
+        self._commit_form()         # la variation affichée peut rester
+        tous = list(self._variations())
+        restent = [v for v in tous if v not in ids]
+        if len(ids) == 1:
+            question = f"Supprimer la variation « {ids[0]} » du config ?"
+        else:
+            question = f"Supprimer {len(ids)} variations du config ?\n\n" + enumerer(ids)
+        question += "\n\nRien n'est écrit avant « Sauvegarder »."
+        if restent:
+            question += ("\nLeurs mesures partent à la prochaine génération, si "
+                         "« Supprimer les orphelines » est coché.")
+        else:
+            question += ("\nIl n'en restera aucune : la génération refusera de se lancer, "
+                         "et les mesures déjà générées resteront dans le modèle.")
         if QMessageBox.question(
-            self, "Supprimer",
-            f"Supprimer la variation « {self._current} » du config ?\n"
-            "(À la prochaine génération, removeOrphans supprimera ses mesures.)",
+            self, "Supprimer", question,
             QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel,
         ) != QMessageBox.Yes:
             return
-        self._variations().pop(self._current, None)
+        for vid in ids:
+            self._variations().pop(vid, None)
+        # rester à la même place : la variation affichée si elle est encore là,
+        # sinon celle qui suivait la sélection, sinon la dernière
+        garde = self._current if self._current in restent else next(
+            (v for v in tous[tous.index(ids[-1]):] if v in restent),
+            restent[-1] if restent else None)
         self._current = None
         self._set_dirty(True)
-        self._populate_list()
+        self._populate_list(select=garde)
 
     # ---- lint + aperçu ----------------------------------------------------------
 
@@ -2694,15 +2893,15 @@ class ConfigTab(QWidget):
                  self.ed_desc.text(), self.ed_dax.toPlainText()]
         # le MÊME repérage que la coloration : ce qui est rouge dans
         # l'éditeur est exactement ce que cette ligne signale
-        chevrons = set(JETONS_PORTEE) | self._chevrons_connus()
+        chevrons = self._chevrons_connus()
         # recolorer touche le document : ce n'est pas une modification
         self.ed_dax.blockSignals(True)
-        self.surligneur.definir_chevrons(self._chevrons_connus())
+        self.surligneur.definir_chevrons(chevrons)
         self.ed_dax.blockSignals(False)
         inconnus_acc, inconnus_chev = set(), set()
         for t in texts:
             for d, f, genre, connu in reperer_jetons(
-                    t, KNOWN_PLACEHOLDERS, chevrons)[0]:
+                    t, KNOWN_PLACEHOLDERS, chevrons):
                 if not connu and genre == "accolade":
                     inconnus_acc.add(t[d:f])
                 elif not connu and genre == "chevron":
@@ -2765,6 +2964,19 @@ class ConfigTab(QWidget):
             if not cibles:
                 notes.append("(aucune cible trouvée, vérifier le dossier des "
                              "cibles dans ⚙ Réglages)")
+        if self.chk_kpi.isChecked() and not roots:
+            s = self._config.get("settings") or {}
+            aucune = (self.project is not None and self.project.model_dir is not None
+                      and not self._preview_kpis())
+            notes.insert(0, (
+                "(aucune mesure de base trouvée dans la table "
+                f"« {s.get('sourceTable') or '_mesures'} »"
+                + (f", dossier « {s['sourceFolder']} »" if s.get("sourceFolder") else "")
+                + " : vérifier ⚙ Réglages → Génération)") if aucune else
+                "(aucune mesure de base ne passe les filtres de la portée)")
+        if not roots and (self.chk_kpi.isChecked() or self.chk_cible.isChecked()):
+            self._ecrire_apercu([[(n, "etiquette")] for n in notes])
+            return
         if not roots:
             self._ecrire_apercu([[(
                 "Portée vide : cocher « générer pour les ICP » et/ou « générer "
@@ -2853,7 +3065,8 @@ class ConfigTab(QWidget):
         try:
             donnees = gm.apercu_jetons(self.project.model_dir, self._config,
                                        self._current or "",
-                                       cache_excel=self._cache_excel)
+                                       cache_excel=self._cache_excel,
+                                       project_dir=self.project.folder)
         except SystemExit as e:
             ex.erreur("Aperçu impossible : " + str(e))
             return
@@ -3037,7 +3250,8 @@ class ConfigTab(QWidget):
             try:
                 st = gm.generate(self.project.model_dir, cfg, dry_run=True,
                                  remove_orphans=False, log=log,
-                                 cache_excel=self._cache_excel)
+                                 cache_excel=self._cache_excel,
+                                 project_dir=self.project.folder)
                 noeuds = {n["name"]: n for n in st.get("arbre") or []}
             except SystemExit as e:
                 erreur = "aperçu impossible : " + str(e)
@@ -3207,24 +3421,38 @@ class ConfigTab(QWidget):
         self.cmb_kinds.blockSignals(False)
 
     def _preview_kpis(self, kinds=None, tpl_ex=None) -> list:
-        """KPI du modèle, filtrés par TYPE de format si `kinds` est donné :
-        l'aperçu montre alors exactement les bases qui recevront la
-        variation, et aucune autre."""
-        if not self.project:
+        """Les mesures de BASE, lues dans le modèle comme la génération les
+        lit, filtrées par TYPE de format si `kinds` est donné : l'aperçu montre
+        alors exactement les bases qui recevront la variation, et aucune autre.
+
+        Elles venaient de la table paramètre de champ, qui n'existe pas avant
+        la première génération : l'aperçu montrait un « ICP » fictif, et rien
+        de vrai à déplier. Sans modèle à lire, « ICP » sert encore d'exemple."""
+        if not self.project or self.project.model_dir is None:
             return ["ICP"]
         try:
-            noms = model_reader.kpis(self.project)
+            ex, noms = self._mesures_du_modele()
         except Exception:
             return ["ICP"]
         if kinds:
-            try:
-                ex, _ = gm.read_measures(self.project.model_dir, self._config)
-                noms = [n for n in noms
-                        if gm.format_kind((ex.get(n) or {}).get("format")) in kinds
-                        or gm.name_included(tpl_ex or {}, n)]
-            except Exception:
-                pass
+            noms = [n for n in noms
+                    if gm.format_kind((ex.get(n) or {}).get("format")) in kinds
+                    or gm.name_included(tpl_ex or {}, n)]
         return noms[:6]
+
+    def _mesures_du_modele(self) -> tuple:
+        """gm.read_measures, sans relire le fichier à chaque lettre tapée : il
+        n'est relu que s'il a changé, ou si le config regarde ailleurs."""
+        s = self._config.get("settings") or {}
+        src = (Path(self.project.model_dir) / "definition" / "tables"
+               / ((s.get("sourceTable") or "_mesures") + ".tmdl"))
+        etat = src.stat() if src.exists() else None
+        cle = (str(src), s.get("sourceFolder"),
+               etat and (etat.st_mtime_ns, etat.st_size))
+        if self._cache_mesures[0] != cle:
+            self._cache_mesures = (cle, gm.read_measures(self.project.model_dir,
+                                                         self._config))
+        return self._cache_mesures[1]
 
     def _preview_cibles(self) -> list:
         """[(cible racine, KPI)] — via generate_measures.scan_cibles, donc

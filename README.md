@@ -89,6 +89,10 @@ variation, de qui copier, et la règle qui décide.
 - `qtpy` et un binding Qt : PyQt5 ou PySide6 ;
 - `openpyxl` pour lire l'Excel des indicateurs (`TD_Indicateurs.xlsx`).
 
+Sous Linux avec Python 3.11, PySide6 6.12.0 peut arrêter l'application pendant
+le dessin du sablier ou l'affichage des mesures. Si cette version est installée,
+exécuter `python -m pip install "PySide6==6.12.1"` dans l'environnement de PBIdouille.
+
 **Lancer**, depuis le dossier de l'app :
 
 ```
@@ -97,7 +101,8 @@ py app.py
 
 L'app rouvre le dernier rapport utilisé. Le `measures_config.json` est
 cherché à côté du `.pbip` ; le bouton 📄, à côté du nom du rapport, en choisit
-un autre.
+un autre. Où ranger chaque fichier :
+[le dossier du rapport](docs/articles/00-dossier-du-rapport.md).
 
 **Premier rapport, sans config** : copier
 [`exemples\measures_config.json`](exemples/measures_config.json) à côté du
@@ -107,9 +112,7 @@ variation double chaque base ; laisser **Aperçu (dry-run)** coché pour la
 première génération. Les tables paramètre de champ, désactivées dans cet
 exemple, s'activent ensuite dans **Paramètres de champ**.
 
-**Partager** : sur GitHub, branche `stable`, **Code → Download ZIP**. Le
-dossier extrait démarre toujours en **édition production** (cf. §13,
-« Édition production / dev ») : le fichier `.dev` n'est jamais versionné.
+**Partager** : sur GitHub, branche `stable`, **Code → Download ZIP**.
 
 **Branches** : `stable` est ce qu'on partage ; `experimental` porte le
 travail en cours.
@@ -151,9 +154,9 @@ Les onglets :
 |---|---|
 | **Mesures** | Éditeur des variations, arbre des mesures, tables paramètre de champ, et la génération (en tête du journal) |
 | **Rapport** | Propage le formatage d'un ICP gabarit vers les autres (grille des sources) ; colore les matrices |
-| **Radiographie 🩻** | La carte d'un rapport qu'on n'a pas fait : ICP et variations, ce que chaque visuel affiche et ce qui le filtre, où sert chaque colonne, et d'où vient chaque table (vue Par source) |
+| **Radiographie 🩻** | La carte d'un rapport, pour le comprendre : le lignage de la source à la page, ICP et variations, ce que chaque visuel affiche et ce qui le filtre, où sert chaque colonne, et d'où vient chaque table (vue Par source) |
 | **ChopChop 🪓** | Mesures, colonnes et tables que plus rien n'utilise ; export ; restauration des sauvegardes |
-| **Wireframe** | Plan des pages et des visuels (édition dev seulement) |
+| **Wireframe** | Plan des pages et des visuels : déplacer, grouper, aligner, importer un gabarit |
 
 Principe directeur : **une seule source de vérité par chose**. Les calculs
 vivent dans `measures_config.json`, les attributs des ICP dans l'Excel des
@@ -171,6 +174,7 @@ doublon. Tout ce qui est réécrit est d'abord sauvegardé.
 | `bidouille\moteurs\generate_measures.py` | génère mesures, variations, branches, cibles et tables paramètre dans le TMDL |
 | `bidouille\moteurs\propagate_cf.py` | propage le formatage conditionnel d'un ICP gabarit, selon la grille des sources |
 | `bidouille\moteurs\color_matrix_by_kpi.py` | colore les colonnes d'une matrice par ICP (couleurs de l'Excel) |
+| `bidouille\moteurs\figer_mesures.py` | remplace un paramètre de champ par ses mesures dans un visuel, et revient en arrière |
 | `bidouille\moteurs\unused_measures.py` | analyse de ce qui ne sert plus (mesures, colonnes, tables) |
 | `bidouille\moteurs\unused_measures_ui.py` | le panneau ChopChop |
 | `bidouille\moteurs\lineage.py` | les sources de données du rapport ouvert |
@@ -190,6 +194,7 @@ doublon. Tout ce qui est réécrit est d'abord sauvegardé.
 Côté projet, à côté du `.pbip` : `measures_config.json` (variations,
 branches, paramètres de champ, réglages), `TD_Indicateurs.xlsx` (l'Excel des
 indicateurs), `propagation.json` (la grille des sources du formatage),
+`<rapport>.Report\figer.json` (les visuels à figer, propre à chaque copie),
 `_backupsPBIdouille\` (les sauvegardes). La bibliothèque de variations
 (`catalogue_variations.json`) est globale, partagée entre rapports.
 
@@ -210,7 +215,30 @@ contenu change sont sauvegardés puis écrits). Le manifeste de la sauvegarde es
 écriture interrompue se défait entièrement, et l'erreur nomme la sauvegarde à
 restaurer. Les lineageTags
 existants sont préservés ; une table paramètre créée est ajoutée aux
-`ref table` de model.tmdl (penser à la relation TD → Indicateur ensuite).
+`ref table` de model.tmdl.
+
+**Une table paramètre créée dans Desktop** n'a que Value1 à Value3. Les
+rangées générées en ont six : sans déclaration, Desktop ajoutait les trois
+dernières sous les noms `Value4…6`. `colonnes_icp` les déclare avec les noms
+du config (`kpiColumn`, `calcColumn`, `branchColumn`), ou renomme celles qui
+portent encore le nom par défaut, sauf si `colonne_citee` trouve une
+référence (visuel, DAX, relation, tri) : le journal dit alors de renommer
+dans Desktop, qui suit les références. **La relation** `TD → Indicateur`
+(`relateKpiColumn`, vrai par défaut) est ajoutée à `relationships.tmdl` vers
+`kpiLabelLookup.table[keyColumn]`, seulement si la colonne n'a encore aucune
+relation et que les deux tables ne sont pas déjà reliées ; une clé répétée
+dans l'Excel des indicateurs (`doublons_excel`) l'empêche.
+
+**`TD_Calculs` et `TD_Calculs_Branches`** (`calcTables`, vrai par défaut) :
+deux tables calculées, une rangée par calcul et par valeur de branche, reliées
+aux colonnes Calcul et Branche de chaque table paramètre. La seconde n'est
+créée qu'à partir de deux valeurs. L'annotation `PBIdouille_Table` les
+reconnaît même renommées ; une table faite à la main sous ce nom n'est jamais
+touchée, et une colonne déjà reliée le reste. Leur colonne `Libellé` est le
+texte des segments : `label` dans la définition d'une branche, `noBranch.label` pour le
+hors-branche, `tdLabels.calculs`
+pour un calcul ; une table d'avant cette colonne
+la reçoit à la génération suivante.
 
 **Le DAX sous le « = »** : `measure_block` écrit toujours une ligne vide
 indentée (`\t\t\t`) juste après `measure 'Nom' =`, puis le DAX. C'est la forme
@@ -557,6 +585,7 @@ variations qu'on réutilise d'un rapport à l'autre — et on y **pioche**.
 |---|---|
 | **Importer →** | copie la variation de la bibliothèque **dans** le config du rapport |
 | **← Publier** | l'inverse : une variation écrite ici part dans la bibliothèque |
+| **Supprimer** (ou Suppr) | retire la sélection de la bibliothèque, pas des rapports. Le fichier est relu juste avant, et l'ancienne version part dans `.bak` |
 
 Une fois importée, la variation **appartient au rapport** — rien à cocher ni à
 retenir projet par projet, et la génération ne lit jamais la bibliothèque.
@@ -604,20 +633,22 @@ _indicateurs\__YTD\_7d avg\Weight YTD 7d avg
 
 `"kpi"` : un dossier **par ICP**, la base restant **dehors** ; dedans, toutes
 ses variations, et un dossier par branche qui porte la mesure de branche et
-ses variations. Les deux motifs des settings sont alors ignorés.
+ses variations. Les deux motifs des settings sont alors ignorés. Le `_` devant
+l'ICP garde les dossiers ensemble : sans lui, Power BI les trie entre les
+mesures de base.
 
 ```
 _indicateurs\Weight                          (la base)
-_indicateurs\Weight\Weight 7d avg
-_indicateurs\Weight\YTD\Weight YTD
-_indicateurs\Weight\YTD\Weight YTD 7d avg
-_cibles\Weight\Weight cible écart           (les cibles pareil, sous leur dossier)
+_indicateurs\_Weight\Weight 7d avg
+_indicateurs\_Weight\__YTD\Weight YTD
+_indicateurs\_Weight\__YTD\Weight YTD 7d avg
+_cibles\_Weight\Weight cible écart           (les cibles pareil, sous leur dossier)
 ```
 
 Les deux motifs ne pouvaient pas dire « par ICP » à eux seuls : une variation
 **en branche** prend le motif des variations avec le dossier de la branche
-pour `{baseFolder}`, et `{baseFolder}\{kpi}` la rangerait un cran trop bas
-(`…\Weight\YTD\Weight`). Le rangement par ICP a donc ses trois motifs à lui
+pour `{baseFolder}`, et `{baseFolder}\_{kpi}` la rangerait un cran trop bas
+(`…\_Weight\__YTD\_Weight`). Le rangement par ICP a donc ses trois motifs à lui
 (`generate_measures.DOSSIERS_PAR_KPI`). Une variation qui **impose** son
 dossier (`{baseFolder}\_SVG`, `{folder}\_CF`) le garde, mais `{baseFolder}`
 y désigne le dossier de l'ICP : la sparkline de Weight reste dans le dossier de
@@ -735,10 +766,11 @@ seule, ou dix), et **chacune avec ses réglages**. Elles ont leur onglet,
 **Mesures → Paramètres de champ** (elles étaient une page de ⚙ Réglages, où
 l'on ne voyait pas ce qu'elles contiendraient) :
 
-- **en haut, l'éditeur** : la liste à gauche (Ajouter, Dupliquer, Retirer),
-  les réglages de la table choisie à droite, et les réglages communs (noms
-  de colonnes, libellés) repliés dessous ;
-- **en bas, ce que les tables contiendront**, recalculé à chaque réglage
+- **à gauche, la liste** des tables (Ajouter, Dupliquer, Retirer) ;
+- **à droite, une page par sujet** : « Table choisie » (ses réglages, et son
+  contenu dessous), « ICP par table », « Réglages communs » et « Libellés des
+  calculs » ;
+- **ce que les tables contiendront** est recalculé à chaque réglage
   (génération à blanc sur une copie du config, rien n'est écrit) :
   - la **matrice ICP × tables** : quels ICP sont dans quelles tables, et
     combien de rangées chacun y a (0 = absent). Un clic sur une colonne ou
@@ -779,9 +811,11 @@ est la table « par calcul » complète.
 
 | Réglage | Défaut | Effet |
 |---|---|---|
-| `rows` | `"calcul"` | ce qu'affiche chaque rangée : le **calcul** (Réel, 7d avg, PY…) ou le **ICP** (`"kpi"` — rangées alors triées par ICP) |
+| `rows` | `"calcul"` | ce qu'affiche chaque rangée : le **calcul** (Réel, 7d avg, PY…), l'**ICP** (`"kpi"`, rangées alors triées par ICP), ou l'**ICP et le calcul** (`"kpi_calcul"` : « Poids », « Poids 7d avg »…, la base n'affichant que l'ICP) |
 | `baseRow` | `"calcul"` | (`rows` = calcul) la rangée de **base** affiche `baseLabel`, ou l'ICP (`"kpi"`) : un segment unique où l'on choisit l'ICP *et* ses calculs |
+| `branchInDisplay` | `false` | une rangée de branche nomme sa branche (son `label` s'il en a un) : « YTD » au lieu d'un second « Réel », « YTD 7d avg » ; avec l'ICP, « Poids YTD 7d avg ». Les rangées hors branche ne changent pas |
 | `kpiLabel` | `true` | là où l'ICP s'affiche : son **libellé** (`LOOKUPVALUE` sur `kpiLabelLookup`) plutôt que le nom de sa mesure |
+| `labelColumn` | `""` | une autre colonne de la table de correspondance pour le libellé de **cette** table (un nom court…) ; vide = `kpiLabelLookup.labelColumn`. Case vide = nom de la mesure (`COALESCE`) ; colonne absente du modèle = libellé commun, avec un avertissement |
 | `includeBase` | `true` | garder la rangée de la mesure de base (hors branche — la base d'une branche, « YTD », est un calcul de la branche et reste) |
 | `includeTargets` | `true` | garder les rangées des cibles |
 | `excludeKpis` | `[]` | ICP écartés (noms de mesure) |
@@ -796,8 +830,8 @@ l'écran ce sont des cases cochées = gardé. Une exclusion qui ne correspond pl
 Toutes les tables gardent les **six mêmes colonnes** (affichage, Fields, Ordre,
 `kpiColumn`, `calcColumn`, `branchColumn`) et le **même rang de tri** pour une
 même mesure : une table filtrée est un sous-ensemble exact de la complète. Les
-réglages communs (noms de colonnes, libellés, table de correspondance) sont
-repliés sous « Réglages communs » dans la même page.
+réglages communs (noms de colonnes, libellés, table de correspondance) ont leur
+page, « Réglages communs », à côté de « Table choisie ».
 
 Ce que le générateur fait d'une table :
 
@@ -937,11 +971,6 @@ Total Steps part du total  = DIVIDE([Total Steps], CALCULATE([Total Steps],
 ```
 
 Voir [Les jetons](docs/articles/03-2-jetons.md#des-filtres-propres-à-chaque-icp).
-
-L'ancien réglage « Portée par ICP » a quitté l'interface, puisqu'un attribut fait
-le même travail. Un config qui porte encore un bloc `kpiTables` et des jetons
-`<<each …>>`, `<<allTables>>`, `<<removeFilters>>` ou `<<tables>>` **continue de
-générer les mêmes mesures** ; le bloc se modifie dans le JSON brut.
 
 ### indicateursXlsx — l'Excel des indicateurs, défini UNE fois
 
@@ -1501,6 +1530,29 @@ seulement** de l'onglet Rapport, mêmes branches cochées, portée, aperçu et
 confirmation que **Propager** ; sans branche cochée, rien n'est lancé. Test :
 `tests/test_propagation_branches.py`.
 
+#### La face maîtresse
+
+`maitre` (`process_visual`, `propagate`, `propagate_regles`,
+`propagate_branches`) : la face qui irrigue les autres, `""` pour le Réel (le
+défaut), sinon une branche. Tout ce que le code appelle « Réel du template »
+devient cette face : ses entrées sont les sources, celles des autres faces qui
+lui correspondent sont ses copies, régénérées, et une source sur la face
+maîtresse va vers `["", maitre] + branches`. Une entrée d'une autre face sans
+équivalent sur la face maîtresse reste dans sa face, comme avant.
+
+Un visuel dont les puits montrent une autre face que `maitre`
+(`_mesures_affichees`) garde le Réel pour maître : un graphique qui trace la
+ligne Réel et la ligne YTD verrait sinon sa ligne Réel prendre le style de la
+ligne YTD. Ces visuels vont dans `replis`, et le journal les compte. Pour
+ramener une branche à son Réel, `swap_kpi_branch` cherche aussi au paramètre
+de champ la Branche de la mesure de base (« Réel ») : c'est ce qui donne
+`Weight cible` pour `Weight cible YTD`, que le nom seul ne donne pas.
+
+Onglet Rapport : liste **Face maîtresse** (Réel, puis les branches du config),
+remise au Réel à chaque projet ouvert. Avec une face maîtresse, **Vers les
+branches seulement** part sans branche cochée. Test :
+`tests/test_face_maitresse.py`.
+
 #### Ce qui rend le découpage sûr
 
 `process_visual` travaille par **cases** : chaque passe — une par source —
@@ -1696,6 +1748,44 @@ couleur pour toutes les variations), pour distinguer les ICP d'un coup d'œil.
 Procédure : configurer le gabarit + la colonne `couleur` → enregistrer dans
 Desktop → `py color_matrix_by_kpi.py` → fermer Desktop **sans enregistrer** →
 rouvrir. Idempotent.
+
+## 7c. figer_mesures.py (paramètre de champ → vraies mesures)
+
+Un clic dans un visuel à paramètre de champ filtre le paramètre, donc tous les visuels
+qui s'en servent. `figer` retire le paramètre d'un visuel (`fieldParameters`) et ses
+filtres, et garde les mesures qu'il affichait (`projections`, telles que Desktop les a
+enregistrées). `defiger` remet le tout.
+
+- Ce qui est retiré est noté dans une **annotation** du visuel (`PBIdouille.figer`),
+  prévue par le format PBIR. Elle suit le visuel s'il est copié.
+- Seuls les paramètres de **mesures** sont figés. Un paramètre de colonnes reste.
+- Refusés : un paramètre sans mesure enregistrée, et un paramètre dont une colonne sert
+  aussi dans un puits (Calcul en lignes d'une matrice).
+- Signalés : une liste réduite par un segment, une mesure qui lit le choix du paramètre,
+  un signet qui cite le visuel.
+
+Dans l'onglet Rapport, cocher des pages ou des visuels. Sans case cochée, rien ne part.
+Les cases sont la **carte** : `figer.json`, dans le dossier `.Report`, propre à chaque copie
+d'un rapport. Sans ce fichier, la carte est l'état du rapport (`carte_de_l_etat` : ce qui est
+figé est coché). L'ancien fichier partagé, à côté des `.pbip`, n'est plus lu. Le visuel l'emporte sur sa page, et une page cochée couvre les visuels à
+venir. Un clic droit agit sur des lignes sans changer la carte. Un `figer.json` illisible
+n'est jamais écrasé.
+
+**Mettre en paramètre** (`parametrer`, `parametrer_visuel`) fait l'inverse pour un
+visuel monté sur des mesures, sans paramètre ni annotation. `parametres_du_modele` lit
+les tables paramètre (colonne de champs `[Value1]`, rangées avec leur ordre et leurs
+colonnes Indicateur, Calcul, Branche, noms du config). Dans le puits qui porte des
+mesures d'une table, la première table qui convient remplace ces mesures par
+`fieldParameters` (même position, ordre de la table) et ajoute deux filtres de base,
+Indicateur et Calcul. Jamais la Branche : un segment sur `TD_Calculs_Branches` la
+choisit. Une table convient si ses rangées de la même branche, sous ces deux filtres,
+sont exactement les mesures du visuel. Refusés : des branches mêlées, un filtre qui
+amènerait d'autres mesures, plusieurs puits, un filtre déjà posé sur la table. Rien à
+faire : un visuel figé (`defiger` s'en charge), un visuel qui a déjà un paramètre.
+`inventaire(report_dir, parametres)` les montre dans l'état `mesures`. Le bouton agit sur
+les lignes surlignées, pas sur les cases, et le journal prévient quand la carte
+referait figer le visuel. Même sauvegarde que figer. Test :
+`tests/test_mettre_en_parametre.py`.
 
 ## 8. unused_measures.py (ménage)
 
@@ -1935,11 +2025,12 @@ seule ; **Exporter…** écrit le CSV.
 
 ## 9b. Radiographie (radiographie.py)
 
-L'onglet **« Radiographie 🩻 »** fait la carte d'un rapport qu'on n'a pas
-fait, et ne s'appuie sur rien de PBIdouille (ni config, ni TD_Indicateurs,
+L'onglet **« Radiographie 🩻 »** fait la carte d'un rapport, pour le
+comprendre, et ne s'appuie sur rien de PBIdouille (ni config, ni TD_Indicateurs,
 ni annotation) : tout se déduit du DAX des mesures, de leurs noms et des
 `visual.json`. Lecture seule. Documentation :
-[6 Radiographie](docs/articles/06-radiographie.md).
+[6 Radiographie](docs/articles/06-radiographie.md) et
+[6.1 Lignage](docs/articles/06-1-lignage.md).
 
 - **Champs d'un visuel** : lus par leur liaison (`field` de chaque
   projection), pas par leur `queryRef`. Power BI garde le `queryRef` d'un
@@ -2129,18 +2220,22 @@ leur titre. Le guide lui-même se reconstruit avec `docs\ressources\sources\buil
 (captures : `docs\ressources\sources\capture.py`). Les images des articles se refont avec
 les `capture_*.py` du même dossier : `capture_articles.py` (Réglages, Variations, jetons,
 arbre, paramètres de champ, Rapport), `capture_sources.py`, `capture_radiographie.py` et
-`capture_vue.py`, chacun sur une copie du projet de démonstration.
+`capture_vue.py`, chacun sur une copie du projet de démonstration. Le lignage a les siennes,
+`capture_lignage.py`, sur **Le Fournil**, un rapport fictif que `rapport_vitrine.py` écrit
+dans un dossier temporaire : le projet de démonstration n'a qu'une source ODBC et un
+Excel, trop peu pour montrer des connecteurs variés et des requêtes en chaîne.
 
 ### Disposition : l'outil d'un côté, les projets de l'autre
 
 ```
 <dossier de travail>\
   PBIdouille\        l'outil, ce dépôt git : app.py, bidouille\, tests\,
-                     docs\, README.md, .dev
+                     docs\, README.md
   PowerBI\           les projets : *.pbip (+ .Report / .SemanticModel),
                      TD_Indicateurs.xlsx, measures_config.json,
                      propagation.json, catalogue_variations.json,
                      _backupsPBIdouille\
+  PowerBI_tests\     la copie figée de PowerBI\ que lisent les tests
   Autres outils\     recettes SVG, scripts autonomes : hors de l'app
   Archives\          anciens paquets
 ```
@@ -2149,8 +2244,9 @@ Les deux dossiers sont **frères** : l'outil ne pose plus rien à côté de lui,
 et un dossier de projets ne contient plus de code. `bidouille\moteurs\chemins.py`
 est le **seul** endroit qui connaît cette disposition — le projet ouvert par
 défaut, le point de départ des boîtes de dialogue, la bibliothèque de
-variations par défaut, les lignes de commande des moteurs et les tests passent
-tous par lui. Les projets ailleurs ? `PBIDOUILLE_PROJETS=<dossier>`.
+variations par défaut et les lignes de commande des moteurs passent tous par
+lui ; les tests, eux, lisent leur copie figée (cf. [Tests](#tests)). Les
+projets ailleurs ? `PBIDOUILLE_PROJETS=<dossier>`.
 
 Il sait aussi **quel rapport et quel modèle** ouvrir : ceux que déclarent le
 `.pbip` (`artifacts` → `report.path`) et le `definition.pbir` du rapport
@@ -2188,6 +2284,7 @@ relit tout :
 | `measures_config.json` | onglet Mesures |
 | `TD_Indicateurs.xlsx`, **colonnes comprises** | onglet Mesures (le cache d'en-têtes est invalidé) |
 | grille des sources (`propagation.json`) | onglet Rapport |
+| visuels à figer (`figer.json`, dans le `.Report`) | onglet Rapport |
 | pages et visuels | Wireframe (reste sur la page courante) |
 | mesures inutilisées | ChopChop (différé : à la prochaine visite de l'onglet) |
 
@@ -2245,6 +2342,7 @@ de bas en haut, son « Terminé » au-dessus de sa bannière.
 | ce qu'on voit | pourquoi |
 |---|---|
 | `▶ 14:32:07  Propagation des attributs (aperçu)   ✔ terminé en 2,4 s` | l'**heure de début**, puis le **verdict et la durée écrits SUR la bannière** : l'issue d'un run se lit sans descendre, même quand sa sortie dépasse la hauteur de la colonne |
+| `Mesures  12 à créer · 3 à modifier · 0 à supprimer · 34 inchangées` | le **bilan** d'une génération, juste sous sa bannière : il reste visible quand le tiroir est fermé. S'y ajoutent, s'il y en a, les mesures ignorées et les orphelines gardées, puis une rangée pour les tables paramètre (`tab_model.bilan_generation`) |
 | un **trait** autour de chaque run | sépare les entrées ; les messages isolés (déplacements du wireframe, rechargements) restent groupés **sans** trait, sinon une rafale deviendrait une échelle |
 | `14:33:02  ↻ Tout rechargé …` | un message est horodaté ; ce qu'un clic écrit d'un coup (un rapport de suppression ChopChop) forme **une** entrée, lue dans l'ordre |
 | des **couleurs** par nature de ligne | le vocabulaire des moteurs : `⚠` jaune, `ERREUR` rouge, `+` vert, `~` bleu, `-` orange, `=`/`∅` grisés, `***` bleu, `---` sous-titre ; le texte courant est gris clair, pas blanc — ce sont les couleurs qui doivent sortir |
@@ -2317,45 +2415,36 @@ rangée « Portée » de l'éditeur de variations réclamait 1424 px à elle seu
 le libellé du projet 984 (chemin complet, désormais en infobulle) — la
 fenêtre descend de ~2300 px de large à ~1860, journal compris.
 
-### Édition production / dev — la version qu'on partage
+### La version qu'on partage
 
-La version partagée est l'édition **production** : ce qui n'est
-pas encore assez éprouvé pour être confié à d'autres y est **masqué** (le code
-reste, il n'est pas offert) :
-
-| | production | dev |
-|---|---|---|
-| Mesures, Rapport, Réglages, Bibliothèque, Sources de données, Radiographie | ✔ | ✔ |
-| Wireframe | **absent** : pas encore utilisable pour un usager | l'onglet complet |
-| ChopChop | analyse, export, suppression | idem |
-
-**La production est le défaut.** L'édition dev ne s'obtient qu'en posant un
-fichier **`.dev`** à côté de `app.py` (ou `PBIDOUILLE_DEV=1`) — jamais versionné,
-donc jamais dans le zip de GitHub. Un dossier sans lui est en production :
-impossible de partager la version dev par mégarde, alors que l'inverse
-(oublier de « passer en production » avant de partager) l'aurait permis. Le titre de la fenêtre porte
-la version, et « (dev) » hors production. Voir `bidouille/core/edition.py`.
-
-L'objet Wireframe existe quand même en production (il ne lit rien sans
-projet) ; s'il était un jour réaffiché, il serait en **lecture seule**. Les
-méthodes qui écrivent refusent aussi d'elles-mêmes en production — pas
-seulement leurs boutons : un raccourci (Ctrl+Z) ou un appel oublié ne passe
-pas. `tests/test_edition.py` force chacune et vérifie que rien n'est écrit.
+Tous les onglets sont offerts à tous. L'onglet Wireframe a longtemps été masqué
+sans un fichier `.dev` à côté de `app.py` ; ce fichier n'a plus d'effet.
 
 **Partager** : le zip de la branche `stable` sur GitHub. Il ne contient que
 les fichiers **suivis par git** (jamais un projet, un Excel, une sauvegarde
 ou une bibliothèque personnelle : `.gitignore` les tient dehors).
 `tests/test_python38.py` vérifie que chaque module de l'app se lit en
 **Python 3.8** et porte `from __future__ import annotations`, qu'aucune
-fonction postérieure à 3.8 n'est appelée (`removeprefix`…), et qu'aucun
-`.dev` n'est versionné. À lancer avant de pousser sur `stable`.
+fonction postérieure à 3.8 n'est appelée (`removeprefix`…). À lancer avant de
+pousser sur `stable`.
 
 ### Tests
 
 `py tests/lancer_tests.py` lance chaque suite dans son propre interpréteur et
 compte les scripts réussis, ignorés et échoués. Une suite qui travaille sur le
 projet de démonstration est **ignorée**, pas réussie, quand ce projet manque :
-il vit hors du dépôt (cf. `PBIDOUILLE_PROJETS`).
+il vit hors du dépôt.
+
+Les suites ne lisent pas `PowerBI\` mais une **copie figée**, `PowerBI_tests\`,
+à côté de lui (ou le dossier que désigne `PBIDOUILLE_PROJETS_TESTS`). Le vrai
+projet change au fil du travail : une cible ou un visuel de plus suffisait à
+faire échouer des tests écrits contre son état d'un jour, sans qu'aucun code
+ait bougé. `py tests/figer_projet_demo.py` crée la copie ;
+`--refaire` la remplace par l'état actuel, après quoi on relance la suite tout
+de suite, puisque ce que les tests voient vient de changer. Les suites qui ont
+besoin d'un état précis le fabriquent sur leur propre copie temporaire (retirer
+les cibles, poser d'anciennes mesures Switch, retirer une mesure à régénérer)
+plutôt que de compter sur ce que le projet contient ce jour-là.
 
 GitHub Actions lance la même commande, hors écran, pour chaque PR et chaque
 poussée vers `experimental` et `stable` : sous Ubuntu et Windows avec PyQt5 et
@@ -2401,6 +2490,7 @@ bidouille\
     dialog_couleurs.py  aperçu & édition des couleurs KPI (écrit dans l'Excel)
   core\report_reader.py    lecture pages/visuels (positions, types, champs) + write_positions
   core\template_import.py  modèles d'un PBIP gabarit -> import dans la page courante
+  core\alignement.py       « Aligner les bords » du wireframe (sans Qt)
 ```
 
 Les scripts racine restent utilisables en CLI ; l'app **réutilise la même
@@ -2521,6 +2611,25 @@ un élément qui chevauche deux rangées (barre latérale) fusionne les rangées
 sélectionner alors ce qu'il faut répartir. Le **nom d'un groupe** se replace
 en haut-droite quand on le redimensionne.
 
+**Aligner les bords** : bouton « 📐 Aligner les bords », tolérance réglable
+(1 à 20 px, 5 par défaut, retenue). Pur Python dans `core/alignement.py`, sans
+Qt. Chaque axe seul : les bords à moins de la tolérance sont regroupés (étendue
+bornée, pas de chaîne de proche en proche) et deviennent UNE ligne, posée sur
+un appui fixe s'il y en a un (page, cadre du groupe actif, visuels visibles
+hors de la cible), sinon sur la valeur entière la plus fréquente ; à égalité,
+celle qu'un bord occupait déjà pile. Puis les gouttières (voisins d'une même
+bande) et les marges (jusqu'au cadre), en deux familles séparées : les écarts
+proches prennent la valeur la plus fréquente, en déplaçant une LIGNE, donc ce
+qui y est aligné suit. Un bord resté seul suit l'autre bord de son élément
+(translation plutôt qu'étirement). Écarts > 48 px ignorés ; un élément plus
+mince que la tolérance ne donne que son bord de départ et garde sa taille.
+Cible : sélection multiple, sinon l'élément sélectionné (un groupe avec son
+contenu), sinon le niveau actif. Seuls les VISUELS sont alignés ; un groupe
+dont la boîte épousait son contenu (à tolérance près) est refait sur
+l'union de ses enfants, du plus profond au moins profond ; `parent_x/y`
+suivent, et seuls les éléments dont la géométrie RELATIVE change passent en
+« modifié ». En mémoire, Ctrl+Z. Test : `tests/test_alignement.py`.
+
 **Grouper / Dégrouper** : Ctrl+clic (ou lasso depuis le fond) pour
 sélectionner ≥ 2 éléments du niveau actif → **« Grouper »** (nom demandé) :
 crée le `visualGroup` PBIR (position = boîte englobante, ScaleMode,
@@ -2569,6 +2678,27 @@ immédiate (rouvrir le `.pbip` sans enregistrer) + **manifeste d'undo** sous
 dossiers listés). ⚠ Le modèle importé référence les tables/champs du modèle
 sémantique du GABARIT — compatibilité à vérifier (même modèle ou champs
 communs). Voir `core/template_import.py`.
+
+**Indicateurs d'un gabarit** : un gabarit vient d'un autre rapport, ses
+visuels citent SES ICP, que la cible n'a en général pas. Détection
+(`indicateurs_du_modele`) par la NOMENCLATURE d'abord : `motifs_de_noms`
+lit les habits (avant, après) des `namePattern` des variations (un
+`{branch}` essayé avec chaque branche et vide) et les noms de branches, des
+configs du rapport et du gabarit ; `racine` les retire tant qu'il en reste
+(`Body Fat % YTD PY` -> `Body Fat %`). Puis les ICP connus des deux modèles
+(`match_kpi`, plus long préfixe), et les littéraux égaux à un ICP. Ce ne
+sont que des propositions : chaque rangée du panneau est un « remplacer
+TEXTE par TEXTE » modifiable (liste des ICP du rapport, éditable), plus
+« + Ajouter » et « ✕ ». `remplacer_indicateurs` remplace le texte comme
+SOUS-CHAÎNE (`renommer`, une passe, le plus long d'abord : un échange
+tient) dans le `Property` des `Measure`, dans toute chaîne égale à une
+mesure citée ou à `Table.Mesure` pour une table qui porte des mesures
+citées (queryRef, nativeQueryRef), et dans les littéraux égaux à un ancien
+texte ou à une mesure citée. Colonnes et titres jamais touchés. L'aperçu
+(`mesures_du_sous_arbre` + `renommer` contre `mesures_du_modele` de la
+cible) marque chaque mesure ✓ ou ⚠ à chaque frappe. Le manifeste note les
+remplacements ; `mesures_absentes` les redit après l'import. Test :
+`tests/test_gabarit_indicateurs.py`.
 
 ### Onglet « Mesures »
 
@@ -2623,16 +2753,13 @@ CF Δ 30d vit dans le dossier de Δ 30d), **dataCategory en dropdown**
     et une règle de thème plus précise reprend la main ;
 - **jetons surlignés à la frappe** : `{connus}` en bleu, `<<attributs>>`
   connus en vert, **inconnus en rouge souligné**. Sont connus les jetons du
-  générateur, ceux de l'ancien réglage `kpiTables` (`<<tables>>`, `<<allTables>>`,
-  `<<removeFilters>>`, et `{table}` **dans** un `<<each …>>`) et les
-  `<<labels>>` déclarés dans **⚙ Réglages → Excel des indicateurs**
+  générateur et les `<<labels>>` déclarés dans **⚙ Réglages → Excel des indicateurs**
   (Attributs codés en dur) —
   une déclaration fraîche compte tout de suite, sans enregistrer. Les
   constructeurs de table DAX `{ ad }` (avec espaces) ne sont pas des jetons ;
 - **lint** sous l'éditeur, fondé sur le **même** repérage que la couleur : ce
   qui est rouge est exactement ce qu'il signale — `{jeton}` inconnu, et
-  maintenant `<<attribut>>` non déclaré (la génération sauterait la mesure).
-  `{table}` dans un `<<each …>>` n'y est plus signalé à tort ;
+  maintenant `<<attribut>>` non déclaré (la génération sauterait la mesure) ;
 - **fenêtre des jetons** (bouton « Jetons disponibles… » sous le DAX, non
   modale) : on choisit un ICP ou une cible et une branche, et chaque jeton
   affiche sa valeur, tirée de la génération à blanc
@@ -2667,7 +2794,8 @@ CF Δ 30d vit dans le dossier de Δ 30d), **dataCategory en dropdown**
   changer de variation. Un nom que la génération ne produirait pas se déplie
   sur la raison (le ⚠ du générateur qui le nomme) ;
 - boutons Ajouter / Dupliquer / Renommer / Supprimer + **↑ Monter / ↓ Descendre**
-  (réordonne les variations — l'ordre pilote celui des calculs dans le
+  (Supprimer et les flèches agissent sur toute la sélection : Maj, Ctrl, Ctrl+A ;
+  réordonne les variations : l'ordre pilote celui des calculs dans le
   paramètre de champ et la génération) ;
 - fenêtre **⚙ Réglages** — chaque groupe s'ouvre sur une phrase qui
   dit à quoi il sert, et chaque réglage a son **ⓘ** (survol = infobulle,
@@ -2745,7 +2873,11 @@ filtre et son Relire (tests).
 - Une **table calculée** a pour Source les tables du modèle que son DAX cite
   (`lineage.tables_citees` : `'Nom'`, ou un nom nu qui n'est ni une fonction
   ni une variable, après avoir effacé chaînes, commentaires et `[colonnes]`) ;
-  une requête M sans connecteur, les requêtes qu'elle cite (`#"Nom"`). La
+  une requête M sans connecteur, les requêtes qu'elle cite (`#"Nom"`). Une
+  étape du `let` qui porte le nom d'une requête la masque (`ETAPE_M_RE`) :
+  Desktop nomme volontiers l'étape qui navigue vers une table comme cette
+  table (`Ventes = Source{[Item="Ventes"]}[Data]`), et la prendre pour une
+  lecture de la requête Ventes faisait une boucle dans le lignage. La
   colonne **Reprise par** donne, pour chaque table, les tables qui la lisent,
   directement ou par une autre (`lineage.reprises`) : une table qu'aucun
   visuel n'affiche mais qu'une table calculée reprend ne se supprime pas.
@@ -2764,9 +2896,9 @@ filtre et son Relire (tests).
 
 ### Onglet « Radiographie 🩻 »
 
-La carte d'un rapport qu'on n'a pas fait (section 9b), en trois vues, avec à
+La carte d'un rapport (section 9b), en plusieurs vues, avec à
 droite la fiche de l'élément choisi et des liens de l'une à l'autre. Lecture
-seule, donc aussi en production.
+seule.
 
 - **Par page** (défaut) : page → visuel → champs, rangés par **rôle** comme
   dans le volet Visualisations (Axe, Valeurs, Légende, Lignes… : la clé du

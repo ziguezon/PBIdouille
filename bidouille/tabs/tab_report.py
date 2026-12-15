@@ -11,7 +11,7 @@ from pathlib import Path
 
 from qtpy.QtCore import Qt, QTimer, Signal
 from qtpy.QtWidgets import (
-    QApplication,
+    QAbstractItemView,
     QCheckBox,
     QComboBox,
     QFileDialog,
@@ -22,8 +22,11 @@ from qtpy.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QMessageBox,
     QPushButton,
+    QTreeWidget,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -32,13 +35,17 @@ from core import model_reader, report_reader
 from core.journal import Journal
 from core.runner import ToolRunner
 from tabs.dialog_guide import bouton_schema
-from core.theme import (TEXT, TEXT_DIM, TEXT_MUTED, YELLOW,
+from core.theme import (curseur_attente, TEXT, TEXT_DIM, TEXT_MUTED, YELLOW,
                         checkable_list_stylesheet)
 
 import propagate_cf
 import color_matrix_by_kpi
+import figer_mesures
 import generate_measures
 
+
+# cocher une page coche ses visuels (le drapeau a changé de nom avec Qt 5.6)
+AUTO_COCHE = getattr(Qt, "ItemIsAutoTristate", None) or Qt.ItemIsTristate
 
 
 class ReportTab(QWidget):
@@ -68,10 +75,13 @@ class ReportTab(QWidget):
         chain_bar.addStretch()
         chain_bar.addWidget(self.btn_chain)
         root.addLayout(chain_bar)
+        root.addWidget(self._build_figer_group())
         root.addStretch(1)      # le journal a sa colonne : rien à étirer ici
 
         self._action_buttons = [self.btn_propagate, self.btn_branches,
-                                self.btn_colorize, self.btn_chain]
+                                self.btn_colorize, self.btn_chain,
+                                self.btn_figer, self.btn_defiger,
+                                self.btn_parametrer]
         self._set_enabled(False)
 
     # ---- construction de l'UI -------------------------------------------------
@@ -108,8 +118,26 @@ class ReportTab(QWidget):
         self.lst_branches.setMaximumHeight(70)
         grid.addWidget(self.lst_branches, 2, 1)
 
+        # --- d'où partent les branches : le Réel, ou une branche ---
+        grid.addWidget(QLabel("Face maîtresse :"), 3, 0)
+        maitre = QHBoxLayout()
+        self.cmb_maitre = QComboBox()
+        self.cmb_maitre.setToolTip(
+            "La face dont le formatage est recopié sur les autres.\n\n"
+            "Réel (par défaut) : le formatage du Réel descend sur les branches\n"
+            "cochées (YTD...).\n"
+            "Une branche : son formatage est recopié sur le Réel et les autres\n"
+            "branches. Pour un rapport monté sur les mesures YTD, puis mis en\n"
+            "paramètre de champ.\n\n"
+            "Ce qui n'existe que sur une autre face y reste.\n"
+            "Vaut pour « Propager » et « Vers les branches seulement ».")
+        self.cmb_maitre.addItem("Réel", "")
+        maitre.addWidget(self.cmb_maitre)
+        maitre.addStretch()
+        grid.addLayout(maitre, 3, 1)
+
         # --- où propager : tout le rapport, une page, ou un visuel ---
-        grid.addWidget(QLabel("Portée :"), 3, 0)
+        grid.addWidget(QLabel("Portée :"), 4, 0)
         portee = QHBoxLayout()
         self.cmb_page = QComboBox()
         self.cmb_page.setToolTip(
@@ -124,7 +152,7 @@ class ReportTab(QWidget):
         self.cmb_page.currentIndexChanged.connect(self._on_page_portee)
         portee.addWidget(self.cmb_page, 1)
         portee.addWidget(self.cmb_visuel, 2)
-        grid.addLayout(portee, 3, 1)
+        grid.addLayout(portee, 4, 1)
         self._remplir_pages()
 
         opts = QHBoxLayout()
@@ -154,9 +182,283 @@ class ReportTab(QWidget):
             "changer.")
         self.btn_propagate.clicked.connect(self._run_propagate)
         opts.addWidget(self.btn_propagate)
-        grid.addLayout(opts, 4, 0, 1, 2)
+        grid.addLayout(opts, 5, 0, 1, 2)
         grid.setColumnStretch(1, 1)
         return box
+
+    ETATS_FIGER = {figer_mesures.PARAMETRE: "paramètre",
+                   figer_mesures.FIGE: "figé",
+                   figer_mesures.MIXTE: "figé en partie",
+                   figer_mesures.MESURES: "mesures"}
+
+    def _build_figer_group(self) -> QGroupBox:
+        box = QGroupBox("Figer les mesures des visuels")
+        v = QVBoxLayout(box)
+        note = QLabel("Remplace un paramètre de champ par ses vraies mesures. Un clic "
+                      "dans le visuel ne change alors plus l'ICP des autres. "
+                      "Les cases cochées sont gardées avec cette copie du rapport. "
+                      "« Mettre en paramètre » fait l'inverse pour un visuel monté "
+                      "sur des mesures (état « mesures ») : un segment de branche "
+                      "le fait ensuite basculer, YTD ou Réel.")
+        note.setWordWrap(True)
+        note.setStyleSheet(f"color:{TEXT_DIM};")
+        v.addWidget(note)
+        # cocher une page coche ses visuels
+        self.arbre_figer = QTreeWidget()
+        self.arbre_figer.setToolTip(
+            "Cocher : ce que « Figer les mesures » fige à chaque fois.\n"
+            "Une page cochée couvre aussi les visuels qu'on y ajoutera.\n"
+            "Clic droit sur des lignes : agir sur elles sans changer les cases.\n"
+            "« mesures » : un visuel sans paramètre, que « Mettre en paramètre »\n"
+            "peut convertir.")
+        self.arbre_figer.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.arbre_figer.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.arbre_figer.customContextMenuRequested.connect(self._menu_figer)
+        self.arbre_figer.itemChanged.connect(self._on_case_figer)
+        # cocher une page change plusieurs cases : un seul enregistrement, et
+        # seulement pour les pages touchées
+        self._pages_touchees = set()
+        self._carte_en_attente = QTimer(self)
+        self._carte_en_attente.setSingleShot(True)
+        self._carte_en_attente.setInterval(0)
+        self._carte_en_attente.timeout.connect(self._sauver_carte)
+        self._carte_partagee_dite = None     # l'ancien figer.json déjà signalé
+        self.arbre_figer.setHeaderLabels(["Page / visuel", "État", "Paramètre"])
+        self.arbre_figer.setColumnWidth(0, 300)
+        self.arbre_figer.setColumnWidth(1, 150)
+        self.arbre_figer.setMinimumHeight(110)
+        self.arbre_figer.setMaximumHeight(190)
+        v.addWidget(self.arbre_figer)
+        bas = QHBoxLayout()
+        self.chk_figer_dry = QCheckBox("Aperçu (dry-run)")
+        self.chk_figer_dry.setChecked(True)
+        bas.addWidget(self.chk_figer_dry)
+        bas.addStretch()
+        self.btn_parametrer = QPushButton("Mettre en paramètre")
+        self.btn_parametrer.setToolTip(
+            "Pour les lignes SURLIGNÉES (pas les cases) : les mesures d'un visuel\n"
+            "qui sont dans une table paramètre laissent la place à ce paramètre,\n"
+            "filtré sur leurs Indicateur et Calcul, pas sur leur Branche.\n"
+            "Un segment à sélection unique sur TD_Calculs_Branches fait alors\n"
+            "basculer le visuel d'une branche à l'autre.\n\n"
+            "Le formatage reste sur les mesures montrées : « Face maîtresse »,\n"
+            "plus haut, le recopie ensuite sur les autres branches.")
+        self.btn_parametrer.clicked.connect(self._run_parametrer)
+        bas.addWidget(self.btn_parametrer)
+        self.btn_defiger = QPushButton("Revenir au paramètre")
+        self.btn_defiger.setToolTip(
+            "Remet le paramètre de champ et ses filtres, comme avant « Figer ».\n"
+            "Le formatage fait depuis reste en place.")
+        self.btn_defiger.clicked.connect(lambda: self._run_figer(figer_mesures.defiger))
+        bas.addWidget(self.btn_defiger)
+        self.btn_figer = QPushButton("Figer les mesures")
+        self.btn_figer.setToolTip(
+            "Garde les mesures affichées au dernier enregistrement du rapport,\n"
+            "et retire le paramètre de champ et ses filtres.\n"
+            "Le retour est gardé dans le visuel.")
+        self.btn_figer.clicked.connect(lambda: self._run_figer(figer_mesures.figer))
+        bas.addWidget(self.btn_figer)
+        v.addLayout(bas)
+        return box
+
+    def _remplir_figer(self):
+        """Les visuels à paramètre de mesures et les visuels figés, par page.
+        Les cases viennent de la carte (figer.json, dans le .Report)."""
+        self._sauver_carte_si_besoin()
+        self.arbre_figer.blockSignals(True)
+        try:
+            self._remplir_figer_cases()
+        finally:
+            self.arbre_figer.blockSignals(False)
+
+    def _remplir_figer_cases(self):
+        avant = set(self._coches_figer())
+        self.arbre_figer.clear()
+        if not (self.project and self.project.valid):
+            return
+        try:
+            carte = figer_mesures.lire_carte(self.project.report_dir)
+        except figer_mesures.CarteIllisible as e:
+            carte = None            # les cases restent, rien ne sera écrit
+            self.journal.info(f"⚠ {e}. Les cases ne seront pas gardées tant que le "
+                              "fichier n'est pas corrigé ou supprimé.")
+        vieux = figer_mesures.ancienne_carte(self.project.report_dir)
+        if vieux is not None and self._carte_partagee_dite != vieux:
+            self._carte_partagee_dite = vieux
+            self.journal.info(
+                f"⚠ Le figer.json à côté du .pbip ({vieux.parent.name}) n'est plus lu : "
+                "chaque copie du rapport garde maintenant ses cases dans son dossier "
+                ".Report. Ici, les visuels déjà figés sont cochés ; cocher les autres "
+                "au besoin.")
+        par_page: dict = {}
+        for x in figer_mesures.inventaire(self.project.report_dir, self._parametres()):
+            par_page.setdefault(x["page"], []).append(x)
+        try:
+            pages = report_reader.pages(self.project.report_dir)
+        except OSError:
+            pages = []
+        for pg in pages:
+            if pg["id"] not in par_page:
+                continue
+            haut = QTreeWidgetItem([pg["display"]])
+            haut.setData(0, Qt.UserRole, pg["id"])
+            haut.setFlags(haut.flags() | Qt.ItemIsUserCheckable | AUTO_COCHE)
+            self.arbre_figer.addTopLevelItem(haut)
+            for x in par_page[pg["id"]]:
+                coche = (figer_mesures.dans_carte(carte, x["cle"]) if carte
+                         else x["cle"] in avant)
+                it = QTreeWidgetItem([x["nom"], "", ", ".join(x["tables"])])
+                it.setData(0, Qt.UserRole, x["cle"])
+                it.setData(1, Qt.UserRole, x["etat"])
+                it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
+                it.setCheckState(0, Qt.Checked if coche else Qt.Unchecked)
+                it.setToolTip(0, f"{len(x['mesures'])} mesure(s) :\n"
+                              + "\n".join(x["mesures"]))
+                haut.addChild(it)
+                self._dire_etat_figer(it)
+            haut.setExpanded(True)
+
+    def _dire_etat_figer(self, it):
+        """L'état du visuel, et ce qu'il lui manque pour suivre sa case."""
+        etat, coche = it.data(1, Qt.UserRole), it.checkState(0) == Qt.Checked
+        texte = self.ETATS_FIGER[etat]
+        if etat == figer_mesures.MESURES:
+            pass                    # déjà sur ses mesures, cochée ou non
+        elif coche and etat != figer_mesures.FIGE:
+            texte += ", à figer"
+        elif not coche and etat != figer_mesures.PARAMETRE:
+            texte += ", décoché"
+        it.setText(1, texte)
+
+    def _lignes_figer(self) -> list:
+        """[(page, visuels)] de la liste."""
+        hauts = [self.arbre_figer.topLevelItem(i)
+                 for i in range(self.arbre_figer.topLevelItemCount())]
+        return [(h, [h.child(k) for k in range(h.childCount())]) for h in hauts]
+
+    def _coches_figer(self) -> list:
+        return [it.data(0, Qt.UserRole) for _h, enfants in self._lignes_figer()
+                for it in enfants if it.checkState(0) == Qt.Checked]
+
+    def _on_case_figer(self, item, colonne):
+        if colonne == 0:
+            self._pages_touchees.add((item.parent() or item).data(0, Qt.UserRole))
+            self._carte_en_attente.start()
+
+    def _sauver_carte_si_besoin(self):
+        if self._carte_en_attente.isActive():
+            self._carte_en_attente.stop()
+            self._sauver_carte()
+
+    def _sauver_carte(self):
+        """Écrit dans figer.json les cases des pages touchées, si elles y
+        changent quelque chose."""
+        touchees, self._pages_touchees = self._pages_touchees, set()
+        if not self.project:
+            return
+        rep = self.project.report_dir
+        self.arbre_figer.blockSignals(True)
+        for _h, enfants in self._lignes_figer():
+            for it in enfants:
+                self._dire_etat_figer(it)
+        self.arbre_figer.blockSignals(False)
+        self.arbre_figer.viewport().update()
+        try:
+            carte = figer_mesures.lire_carte(rep)     # relue du disque
+            avant = json.dumps(carte)
+            for haut, enfants in self._lignes_figer():
+                if haut.data(0, Qt.UserRole) not in touchees:
+                    continue
+                figer_mesures.noter_carte(
+                    carte, haut.data(0, Qt.UserRole), haut.text(0),
+                    {it.data(0, Qt.UserRole): (it.text(0), it.checkState(0) == Qt.Checked)
+                     for it in enfants})
+            if json.dumps(carte) != avant:
+                figer_mesures.ecrire_carte(rep, carte)
+        except (figer_mesures.CarteIllisible, OSError) as e:
+            self.journal.info(f"⚠ Cases non gardées : {e}.")
+
+    def _menu_figer(self, pos):
+        """Clic droit : agir sur les lignes choisies, sans toucher à la carte."""
+        cles = self._choisis_figer()
+        if not cles or self._runner is not None:
+            return
+        menu = QMenu(self)
+        a_figer = menu.addAction(f"Figer {len(cles)} visuel(s)")
+        a_revenir = menu.addAction(f"Revenir au paramètre, {len(cles)} visuel(s)")
+        a_mettre = menu.addAction(f"Mettre en paramètre, {len(cles)} visuel(s)")
+        point = self.arbre_figer.viewport().mapToGlobal(pos)
+        choix = menu.exec_(point) if hasattr(menu, "exec_") else menu.exec(point)
+        if choix is a_figer:
+            self._run_figer(figer_mesures.figer, cles)
+        elif choix is a_revenir:
+            self._run_figer(figer_mesures.defiger, cles)
+        elif choix is a_mettre:
+            self._run_figer(figer_mesures.parametrer, cles)
+
+    def _choisis_figer(self) -> list:
+        """Les visuels des lignes en surbrillance ; une page vaut ses visuels."""
+        cles = []
+        for it in self.arbre_figer.selectedItems():
+            if it.parent() is None:
+                cles += [it.child(k).data(0, Qt.UserRole) for k in range(it.childCount())]
+            else:
+                cles.append(it.data(0, Qt.UserRole))
+        return list(dict.fromkeys(cles))
+
+    def _run_figer(self, func, cles=None):
+        self._sauver_carte_si_besoin()
+        cles = self._coches_figer() if cles is None else cles
+        if not cles:
+            # une portée vide vaudrait TOUT le rapport : on ne la lance jamais
+            self.journal.info("⚠ Aucun visuel coché : cocher une page ou des visuels.")
+            return
+        dry = self.chk_figer_dry.isChecked()
+        kwargs = dict(
+            report_dir=str(self.project.report_dir),
+            model_dir=str(self.project.model_dir) if self.project.model_dir else None,
+            portee=cles, dry_run=dry)
+        if func is figer_mesures.parametrer:
+            kwargs.update(self._tables_et_colonnes())
+        self._enqueue([(func, kwargs, not dry, {
+            figer_mesures.figer: "Figer les mesures",
+            figer_mesures.defiger: "Revenir au paramètre",
+            figer_mesures.parametrer: "Mettre en paramètre"}[func])])
+
+    def _run_parametrer(self):
+        """Sur les lignes surlignées : les cases disent ce qui reste figé, et
+        un visuel mis en paramètre ne doit pas l'être."""
+        cles = self._choisis_figer()
+        if not cles:
+            self.journal.info("⚠ Aucune ligne surlignée : cliquer sur les visuels "
+                              "(ou une page) à mettre en paramètre, puis relancer.")
+            return
+        self._run_figer(figer_mesures.parametrer, cles)
+
+    def _tables_et_colonnes(self) -> dict:
+        """Les tables paramètre du config, la principale d'abord, et les noms
+        de leurs colonnes Indicateur, Calcul et Branche."""
+        try:
+            config = model_reader.read_config(self.project)
+            tables = model_reader.candidate_parameters(self.project)
+            principale = model_reader.field_parameter(self.project)
+        except AttributeError:         # un projet sans config (les tests)
+            return {"tables": None, "colonnes": None}
+        fp = config.get("fieldParameter") or {}
+        return {"tables": list(dict.fromkeys([principale] + list(tables))) or None,
+                "colonnes": (fp.get("kpiColumn") or "Indicateur",
+                             fp.get("calcColumn") or "Calcul",
+                             fp.get("branchColumn") or "Branche")}
+
+    def _parametres(self):
+        """Les tables paramètre lues, pour l'état « mesures » de la liste."""
+        if not getattr(self.project, "model_dir", None):
+            return None
+        try:
+            return figer_mesures.parametres_du_modele(
+                self.project.model_dir, **self._tables_et_colonnes()) or None
+        except OSError:
+            return None
 
     def _build_colors_group(self) -> QGroupBox:
         box = QGroupBox("Couleurs des matrices par ICP")
@@ -321,14 +623,11 @@ class ReportTab(QWidget):
         # toujours dans le fichier partagé : enregistrer la grille d'une
         # version la donne à toutes. L'analyse lit le modèle et le rapport :
         # au premier passage, ça peut prendre un moment — on le montre.
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        try:
+        with curseur_attente("Analyse des sources du rapport…"):
             dlg = SourcesDialog(
                 propagate_cf.groupes_path(self.project.report_dir),
                 self._kpis, self, source=self._sources_path(),
                 analyse=self._analyse())
-        finally:
-            QApplication.restoreOverrideCursor()
         dlg.exec_() if hasattr(dlg, "exec_") else dlg.exec()
         if dlg.enregistre:
             self.journal.info("Grille des sources enregistrée dans "
@@ -378,12 +677,16 @@ class ReportTab(QWidget):
 
     def set_project(self, project):
         """Repeuple l'onglet pour un nouveau projet (appelé par app.py)."""
+        self._sauver_carte_si_besoin()        # les cases de l'ANCIEN projet
         self.project = project
         self._refresh_td_label()
 
         self._kpis = self._lire_kpis()
         self._fill_checklist(self.lst_branches, model_reader.branches(project), checked=True)
+        self._remplir_maitre(garder=False)    # un autre rapport repart du Réel
         self._remplir_pages(garder=False)     # un autre projet : tout le rapport
+        self.arbre_figer.clear()              # … et aucune case de l'ancien
+        self._remplir_figer()
         # un ancien fichier <rapport>.propagation.json SEUL dans le dossier
         # devient propagation.json, partagé par toutes les versions du rapport
         propagate_cf.migrer_groupes(project.folder, log=self.journal.info)
@@ -455,6 +758,7 @@ class ReportTab(QWidget):
         self._refresh_td_label()
         self._refresh_sources_label()
         self._remplir_pages()                 # le choix reste, s'il existe encore
+        self._remplir_figer()
 
     # ---- la portée ------------------------------------------------------------
 
@@ -561,12 +865,26 @@ class ReportTab(QWidget):
             it = self.lst_branches.item(i)
             if it.text() in b_connus and it.text() not in b_avant:
                 it.setCheckState(Qt.Unchecked)
+        self._remplir_maitre()
 
         if nouveaux:
             self.journal.info(
                 "Liste des ICP rafraîchie, nouveau(x) : " + ", ".join(nouveaux)
                 + " (ils suivent la base de la grille des sources).")
         self._refresh_sources_label()
+
+    def _remplir_maitre(self, garder=True):
+        """Le Réel, puis les branches du config. Le choix en cours reste s'il
+        existe encore."""
+        avant = self.cmb_maitre.currentData() if garder else ""
+        self.cmb_maitre.blockSignals(True)
+        self.cmb_maitre.clear()
+        self.cmb_maitre.addItem("Réel", "")
+        for b in model_reader.branches(self.project) if self.project else ():
+            self.cmb_maitre.addItem(b, b)
+        i = self.cmb_maitre.findData(avant or "")
+        self.cmb_maitre.setCurrentIndex(max(i, 0))
+        self.cmb_maitre.blockSignals(False)
 
     # ---- helpers listes cochables --------------------------------------------
 
@@ -603,6 +921,8 @@ class ReportTab(QWidget):
             verbose=self.chk_prop_verbose.isChecked(),
             cible_folders=self._cible_folders(),
             portee=self.portee(),
+            kpis=self._lire_kpis() or None,      # relus : le modèle a pu changer
+            maitre=self.cmb_maitre.currentData() or "",
         )
         return (propagate_cf.propagate_regles, kwargs, not dry,
                 "Propagation des attributs")
@@ -618,6 +938,8 @@ class ReportTab(QWidget):
             verbose=self.chk_prop_verbose.isChecked(),
             cible_folders=self._cible_folders(),
             portee=self.portee(),
+            kpis=self._lire_kpis() or None,      # relus : le modèle a pu changer
+            maitre=self.cmb_maitre.currentData() or "",
         )
         return (propagate_cf.propagate_branches, kwargs, not dry,
                 "Propagation vers les branches")
@@ -653,7 +975,7 @@ class ReportTab(QWidget):
             self._enqueue([self._propagate_step()])
 
     def _run_branches(self):
-        if not self._checked(self.lst_branches):
+        if not self._checked(self.lst_branches) and not self.cmb_maitre.currentData():
             self.journal.info("⚠ Aucune branche cochée : cocher au moins une "
                               "branche (YTD, par exemple) à remplir.")
             return
@@ -688,7 +1010,7 @@ class ReportTab(QWidget):
             return
         func, kwargs, writes, title = self._queue.pop(0)
         self.journal.lancement(title, apercu=not writes)
-        r = ToolRunner(func, **kwargs)
+        r = ToolRunner(func, titre_attente=title, **kwargs)
         r.line.connect(self._log)
         r.fail.connect(self._on_fail)
         r.finished.connect(self._on_step_finished)
@@ -717,6 +1039,7 @@ class ReportTab(QWidget):
         # dans une chaîne « propager puis colorer » on veut les deux séparément
         self._runner = None
         self.journal.fin(echec=self._failed)
+        self._remplir_figer()         # figer change l'état des visuels
         if self._failed or not self._queue:
             self._queue = []
             self._set_busy(False)

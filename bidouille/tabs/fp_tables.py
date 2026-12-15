@@ -2,8 +2,8 @@
 """Éditeur des tables paramètre de champ (onglet Mesures → Paramètres de champ).
 
 Une LISTE de tables, chacune avec ses réglages : ce qu'affichent ses rangées,
-ce qu'affiche sa rangée de base, si le KPI paraît sous son libellé, si elle
-garde la base et les cibles, et quels KPI / variations / branches elle écarte.
+ce qu'affiche sa rangée de base, sous quel nom le KPI paraît (sa mesure, ou
+une colonne de la table de correspondance), si elle garde la base et les cibles, et quels KPI / variations / branches elle écarte.
 La forme du config est celle de generate_measures.fp_table_specs ; ce widget
 ne fait que l'éditer.
 
@@ -30,6 +30,7 @@ from qtpy.QtWidgets import (
     QListWidget,
     QMessageBox,
     QPushButton,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -46,7 +47,10 @@ def _base_neuve(nom: str) -> dict:
 
 
 class EditeurTablesParametre(QWidget):
-    """Liste des tables à gauche, réglages de la table choisie à droite."""
+    """Liste des tables à gauche, sur toute la hauteur ; à droite, des pages
+    dont la première porte les réglages de la table choisie. L'onglet Mesures
+    y ajoute les siennes (contenu, réglages communs…, cf.
+    tab_config._build_parametres_tab)."""
 
     changed = Signal()
 
@@ -58,6 +62,7 @@ class EditeurTablesParametre(QWidget):
         self._specs: list = []
         self._vocab = {"kpis": [], "variations": [], "branches": []}
         self._base_label = "Réel"
+        self._col_commune, self._colonnes, self._cle = "", [], "mesure"
         self._loading = False
         self._courant = -1
 
@@ -65,10 +70,11 @@ class EditeurTablesParametre(QWidget):
         h.setContentsMargins(0, 0, 0, 0)
 
         # -- gauche : la liste ------------------------------------------------
-        gauche = QVBoxLayout()
+        cote = QWidget()
+        cote.setFixedWidth(250)
+        gauche = QVBoxLayout(cote)
+        gauche.setContentsMargins(0, 0, 0, 0)
         self.liste = QListWidget()
-        self.liste.setMaximumWidth(260)
-        self.liste.setMinimumHeight(150)
         self.liste.currentRowChanged.connect(self._choisir)
         gauche.addWidget(self.liste, 1)
         boutons = QHBoxLayout()
@@ -88,12 +94,14 @@ class EditeurTablesParametre(QWidget):
         for b in (self.b_ajouter, self.b_dupliquer, self.b_retirer):
             boutons.addWidget(b)
         gauche.addLayout(boutons)
-        h.addLayout(gauche)
+        h.addWidget(cote)
+        self.pages = QTabWidget()
+        h.addWidget(self.pages, 1)
 
         # -- droite : la table choisie ------------------------------------------
         self.detail = QWidget()
         g = QGridLayout(self.detail)
-        g.setContentsMargins(8, 0, 0, 0)
+        g.setContentsMargins(8, 8, 8, 0)
         r = 0
 
         self.ed_nom = QLineEdit()
@@ -109,12 +117,16 @@ class EditeurTablesParametre(QWidget):
         self.cmb_rows = QComboBox()
         self.cmb_rows.addItem("le calcul (Réel, 7d avg, PY…)", "calcul")
         self.cmb_rows.addItem("l'ICP", "kpi")
+        self.cmb_rows.addItem("l'ICP et le calcul (Poids, Poids 7d avg…)", "kpi_calcul")
         self.cmb_rows.setToolTip(
             "« le calcul » : on y choisit un CALCUL. Usage : UN ICP × plusieurs\n"
             "calculs : l'ICP vient d'un segment sur TD_KPI, relié à la colonne\n"
             "Indicateur.\n\n"
             "« l'ICP » : on y choisit un ICP. Usage : UN calcul × plusieurs ICP :\n"
-            "le calcul vient d'un segment sur la colonne Calcul.")
+            "le calcul vient d'un segment sur la colonne Calcul.\n\n"
+            "« l'ICP et le calcul » : chaque rangée porte son nom complet,\n"
+            "« Poids », « Poids 7d avg », « Pas 7d avg »… La rangée de base\n"
+            "affiche l'ICP seul.")
         self.cmb_rows.currentIndexChanged.connect(self._edite)
         g.addWidget(QLabel("Chaque rangée affiche :"), r, 0)
         g.addWidget(self.cmb_rows, r, 1)
@@ -134,14 +146,32 @@ class EditeurTablesParametre(QWidget):
         g.addWidget(self.cmb_base, r, 1)
         r += 1
 
-        self.chk_libelle = QCheckBox(
-            "Afficher l'ICP sous son libellé (« Poids ») plutôt que sa mesure (« Weight »)")
-        self.chk_libelle.setToolTip(
-            "Le libellé vient de la table de correspondance (réglages communs,\n"
-            "plus bas). Si elle manque au modèle, on retombe sur le nom de la\n"
-            "mesure, et le journal le dit.")
-        self.chk_libelle.stateChanged.connect(self._edite)
-        g.addWidget(self.chk_libelle, r, 0, 1, 2)
+        self.cmb_libelle = QComboBox()
+        self.cmb_libelle.setToolTip(
+            "La colonne de la table de correspondance (TD_Indicateurs) dont\n"
+            "l'ICP prend le nom, là où une rangée l'affiche : la clé donne le nom\n"
+            "de sa mesure, les autres un libellé, un nom court…\n"
+            "Sans effet tant qu'aucune rangée n'affiche l'ICP (réglages juste\n"
+            "au-dessus).\n\n"
+            "Une case vide de la colonne choisie retombe sur le nom de la mesure.\n"
+            "La liste vient du modèle : une colonne ajoutée à l'Excel y paraît\n"
+            "après une actualisation enregistrée dans Power BI Desktop.")
+        self.cmb_libelle.currentIndexChanged.connect(self._edite)
+        self.lbl_libelle = QLabel("L'ICP s'affiche par :")
+        g.addWidget(self.lbl_libelle, r, 0)
+        g.addWidget(self.cmb_libelle, r, 1)
+        r += 1
+
+        self.chk_branche = QCheckBox("nommer la branche (YTD, YTD 7d avg…)")
+        self.chk_branche.setToolTip(
+            "Pour une table qui montre plusieurs branches : la rangée de base\n"
+            "d'une branche affiche le nom de la branche (son libellé s'il en a\n"
+            "un, ⚙ Réglages → Branches) au lieu d'un second « Réel », et ses\n"
+            "variations le portent devant leur calcul : « YTD 7d avg ».\n"
+            "Avec l'ICP : « Poids YTD », « Poids YTD 7d avg ».")
+        self.chk_branche.stateChanged.connect(self._edite)
+        g.addWidget(QLabel("Affichage :"), r, 0)
+        g.addWidget(self.chk_branche, r, 1)
         r += 1
 
         garde = QHBoxLayout()
@@ -184,12 +214,17 @@ class EditeurTablesParametre(QWidget):
         r += 1
         g.setColumnStretch(1, 1)
         g.setRowStretch(r, 1)
-        h.addWidget(self.detail, 1)
 
+        self.page_table = QWidget()
+        pv = QVBoxLayout(self.page_table)
+        pv.setContentsMargins(0, 0, 0, 0)
+        pv.addWidget(self.detail)
         self.lbl_vide = QLabel("Aucune table paramètre : cliquer sur « Ajouter ».")
         self.lbl_vide.setStyleSheet(f"color:{TEXT_DIM};")
-        h.addWidget(self.lbl_vide, 1)
+        pv.addWidget(self.lbl_vide)
+        self.pages.addTab(self.page_table, "Table choisie")
         self.set_base_label("")
+        self._remplir_libelles("", True)
         self._rafraichir_liste()
 
     # ---- API ---------------------------------------------------------------
@@ -205,6 +240,50 @@ class EditeurTablesParametre(QWidget):
         self._base_label = texte or "Base"
         self.cmb_base.setItemText(0, "« " + self._base_label + " »")
         self._maj_usage()
+
+    def set_colonnes(self, commune, colonnes, cle="mesure") -> None:
+        """Les colonnes que « L'ICP s'affiche par » propose : `colonnes`, celles
+        de la table de correspondance dans le modèle ; `cle`, celle qui porte
+        le nom de la mesure ; `commune`, celle des réglages communs."""
+        etat = (commune, list(colonnes), cle)
+        if etat == (self._col_commune, self._colonnes, self._cle):
+            return
+        self._col_commune, self._colonnes, self._cle = etat
+        self._afficher(self._courant)
+
+    def _remplir_libelles(self, choisie, libelle) -> None:
+        """`choisie` : la colonne propre à la table ("" = la commune) ;
+        `libelle` : faux = le nom de la mesure.
+
+        Le menu ne montre que des noms de colonnes, dans l'ordre du modèle. Deux
+        d'entre elles portent un sens déjà connu du config : la clé, c'est le
+        nom de la mesure (donnée None, kpiLabel faux, sans LOOKUPVALUE) ; la
+        colonne commune garde la donnée "", pour qu'une table qui n'a rien
+        choisi suive les réglages communs et produise le même DAX qu'avant.
+        Une colonne que le modèle n'a pas reste choisie, et le dit."""
+        c = self.cmb_libelle
+        avant, self._loading = self._loading, True
+        c.clear()
+        cle = (self._cle or "mesure").casefold()
+        commune = (self._col_commune or "").casefold()
+        colonnes = list(self._colonnes)
+        # sans modèle lisible, les deux colonnes que le config connaît déjà
+        for x in (self._col_commune, self._cle):
+            if x and x.casefold() not in {y.casefold() for y in colonnes}:
+                colonnes.append(x)
+        noms = {}
+        for x in colonnes:
+            f = x.casefold()
+            data = None if f == cle else "" if f == commune else x
+            c.addItem(x, data)
+            noms[f] = data
+        if libelle and choisie and choisie.casefold() not in noms:
+            c.addItem(f"{choisie} (absente du modèle)", choisie)
+            noms[choisie.casefold()] = choisie
+        voulue = None if not libelle else noms.get((choisie or commune).casefold(), "")
+        i = c.findData(voulue)
+        c.setCurrentIndex(i if i >= 0 else 0)
+        self._loading = avant
 
     def load(self, specs) -> None:
         self._specs = [copy.deepcopy(s) for s in specs]
@@ -333,9 +412,10 @@ class EditeurTablesParametre(QWidget):
         s = gm.fp_table_specs({"tables": [self._specs[i]]})[0]
         self._loading = True
         self.ed_nom.setText(s["name"])
-        self.cmb_rows.setCurrentIndex(1 if s["rows"] == "kpi" else 0)
+        self.cmb_rows.setCurrentIndex(max(0, self.cmb_rows.findData(s["rows"])))
+        self.chk_branche.setChecked(s["branchInDisplay"])
         self.cmb_base.setCurrentIndex(1 if s["baseRow"] == "kpi" else 0)
-        self.chk_libelle.setChecked(s["kpiLabel"])
+        self._remplir_libelles(s["labelColumn"], s["kpiLabel"])
         self.chk_base.setChecked(s["includeBase"])
         self.chk_cibles.setChecked(s["includeTargets"])
         v = self._vocab
@@ -363,9 +443,12 @@ class EditeurTablesParametre(QWidget):
         v = self._vocab
         s["rows"] = self.cmb_rows.currentData()
         s["baseRow"] = self.cmb_base.currentData()
-        s["kpiLabel"] = self.chk_libelle.isChecked()
+        colonne = self.cmb_libelle.currentData()
+        s["kpiLabel"] = colonne is not None
+        s["labelColumn"] = colonne or ""
         s["includeBase"] = self.chk_base.isChecked()
         s["includeTargets"] = self.chk_cibles.isChecked()
+        s["branchInDisplay"] = self.chk_branche.isChecked()
         s["excludeKpis"] = self._exclusions(self.cmb_kpis, v["kpis"], avant["excludeKpis"])
         s["excludeVariations"] = self._exclusions(
             self.cmb_vars, v["variations"], avant["excludeVariations"])
@@ -376,11 +459,10 @@ class EditeurTablesParametre(QWidget):
         self.changed.emit()
 
     def _maj_etats(self) -> None:
-        par_kpi = self.cmb_rows.currentData() == "kpi"
-        # en « par KPI », toutes les rangées montrent déjà le KPI
+        par_kpi = self.cmb_rows.currentData() != "calcul"
+        # par ICP, ou ICP et calcul : toutes les rangées montrent déjà l'ICP
         self.cmb_base.setEnabled(not par_kpi)
         self.lbl_base.setEnabled(not par_kpi)
-        self.chk_libelle.setEnabled(par_kpi or self.cmb_base.currentData() == "kpi")
         self._maj_usage()
 
     def _maj_usage(self) -> None:
@@ -390,6 +472,9 @@ class EditeurTablesParametre(QWidget):
         if self.cmb_rows.currentData() == "kpi":
             t = ("On y choisit un ICP : UN calcul × plusieurs ICP, le calcul venant "
                  "d'un segment sur la colonne Calcul.")
+        elif self.cmb_rows.currentData() == "kpi_calcul":
+            t = ("Chaque rangée porte son nom complet, l'ICP puis son calcul : "
+                 "un segment où chaque choix se lit seul, « Poids 7d avg ».")
         elif self.cmb_base.currentData() == "kpi":
             t = ("On y choisit l'ICP ET ses calculs dans un même segment : la base "
                  "affiche l'ICP, les variations leur calcul.")

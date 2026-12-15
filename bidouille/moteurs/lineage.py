@@ -103,6 +103,12 @@ MOT_NU_RE = re.compile(r"(?<![\w.#])([A-Za-z_]\w*)(?![\w.])(?!\s*\()")
 # (Table.SelectRows) : elles ne passent pas, et seuls les noms connus comptent.
 MOT_NU_M_RE = re.compile(r"(?<![\w.#])([A-Za-z_]\w*)(?![\w.])")
 VAR_RE = re.compile(r"\bVAR\s+([A-Za-z_]\w*)", re.I)
+# en M, une étape du let : son nom, nu ou #"…", après let, une virgule ou en
+# début de ligne, suivi de « = » (pas de « => », qui ouvre une fonction). Elle
+# masque une requête du même nom dans tout le let : Desktop nomme volontiers
+# une étape comme la table qu'elle navigue (Ventes = Source{[Item="Ventes"]}).
+ETAPE_M_RE = re.compile(r'(?:^|\blet\b|,)[ \t]*(#"(?:[^"]|"")*"|[A-Za-z_]\w*)[ \t]*=(?![=>])',
+                        re.M)
 SOURCE_DAX_RE = re.compile(r"^\t\tsource\s*=\s*(.*)$", re.M)
 
 
@@ -267,7 +273,8 @@ def tables_citees(texte: str, noms, langage: str = "dax", soi: str = "") -> list
     """Les tables du modèle qu'une expression DAX ou M cite, dans l'ordre où
     elle les cite, sans doublon ni elle-même. `noms` : les tables (et, pour M,
     les requêtes partagées) qui existent ; un nom qui n'en est pas une, comme
-    une variable ou une étape, est ignoré."""
+    une variable ou une étape, est ignoré. Une VAR (DAX) ou une étape du let
+    (M) qui porte le nom d'une table la masque : ce nom-là n'est pas lu."""
     connus = {n.lower(): n for n in noms}
     vus: list = []                  # (position, nom)
 
@@ -283,8 +290,20 @@ def tables_citees(texte: str, noms, langage: str = "dax", soi: str = "") -> list
         # même longueur : les positions des noms nus restent celles du texte
         return " " * len(m.group(0))
 
-    nu = (DAX_JETONS_RE if langage == "dax" else M_JETONS_RE).sub(effacer, texte)
-    variables = {v.lower() for v in VAR_RE.findall(nu)} if langage == "dax" else set()
+    if langage == "dax":
+        nu = DAX_JETONS_RE.sub(effacer, texte)
+        variables = {v.lower() for v in VAR_RE.findall(nu)}
+    else:
+        # les étapes d'abord, sur le texte sans chaînes, commentaires ni
+        # [champs], mais avec ses #"…", qui nomment aussi des étapes ; une
+        # requête masquée par une étape n'est plus un nom connu
+        texte_etapes = M_JETONS_RE.sub(lambda m: m.group(0) if m.group(1) is not None
+                                       else " " * len(m.group(0)), texte)
+        variables = {(e[2:-1].replace('""', '"') if e.startswith('#"') else e).lower()
+                     for e in ETAPE_M_RE.findall(texte_etapes)}
+        for v in variables:
+            connus.pop(v, None)
+        nu = M_JETONS_RE.sub(effacer, texte)
     for m in (MOT_NU_RE if langage == "dax" else MOT_NU_M_RE).finditer(nu):
         if m.group(1).lower() not in variables:
             garder(m.start(), m.group(1))

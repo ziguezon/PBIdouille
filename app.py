@@ -28,7 +28,7 @@ import chemins  # noqa: E402
 # de celui de l'outil (cf. moteurs/chemins.py) — plus jamais l'outil lui-même
 _DOSSIER_PARENT = chemins.PROJETS
 
-from qtpy.QtCore import Qt  # noqa: E402
+from qtpy.QtCore import Qt, QTimer  # noqa: E402
 from qtpy.QtWidgets import (  # noqa: E402
     QApplication,
     QFileDialog,
@@ -43,11 +43,12 @@ from qtpy.QtWidgets import (  # noqa: E402
     QWidget,
 )
 
+from attente_globale import AttenteGlobale  # noqa: E402
 from core.journal import Journal  # noqa: E402
 from core.project import (Project, load_recents, push_recent,  # noqa: E402
                           reglages)
-from core.theme import TEXT_DIM, YELLOW, Separateur, apply_app_theme  # noqa: E402
-from core import edition  # noqa: E402  (production / dev)
+from core.theme import TEXT_DIM, YELLOW, Separateur, apply_app_theme, curseur_attente  # noqa: E402
+from core import edition  # noqa: E402  (la version)
 
 import backup_restore as br  # noqa: E402  (rangement des sauvegardes)
 from tabs.tab_report import ReportTab  # noqa: E402
@@ -77,14 +78,14 @@ def _chemin_court(chemin) -> str:
 
 
 class BidouilleWindow(QMainWindow):
-    def __init__(self):
+    def __init__(self, *, charger_projet=True):
         super().__init__()
         self.settings = reglages()      # magasin unique (cf. core/project.py)
         self.project = None
         self.resize(1340, 800)
         # la version (et « (dev) » hors production) dans le titre : la
         # première chose à demander quand quelqu'un signale un problème
-        self.setWindowTitle(APP_NAME + " " + edition.libelle())
+        self.setWindowTitle(APP_NAME + " " + edition.VERSION)
 
         # Le journal est construit AVANT les onglets : chacun le reçoit et
         # écrit dedans, aucun n'a plus sa propre bande de log en bas
@@ -207,18 +208,13 @@ class BidouilleWindow(QMainWindow):
         self.tabs.addTab(self.tab_config, "Mesures")
         self.tab_report = ReportTab(self.journal)
         self.tabs.addTab(self.tab_report, "Rapport")
-        # ce que contient un rapport qu'on n'a pas fait : KPI, variations,
+        # ce que contient un rapport : KPI, variations,
         # visuels, et d'où vient chaque table (vue Par source, qui était
         # l'onglet Sources de données). Lecture seule, donc aussi en production
         self.tab_radio = RadiographieTab(self.journal)
         self.tabs.addTab(self.tab_radio, "Radiographie 🩻")
         self.tab_wireframe = WireframeTab(self.journal)
-        # PRODUCTION : pas d'onglet Wireframe du tout — pas encore utilisable
-        # pour un usager (cf. core/edition.py). L'objet existe quand même : il
-        # ne lit rien tant qu'on ne lui donne pas de projet, et le reste de
-        # la fenêtre n'a pas à se demander s'il est là.
-        if edition.dev():
-            self.tabs.addTab(self.tab_wireframe, "Wireframe")
+        self.tabs.addTab(self.tab_wireframe, "Wireframe")
         self.tab_chopchop = ChopChopTab(self.journal)
         self.tabs.addTab(self.tab_chopchop, "ChopChop 🪓")
         v.addWidget(self.tabs, 1)
@@ -258,10 +254,10 @@ class BidouilleWindow(QMainWindow):
         # le lien de la fiche Excel ouvre la fenêtre SUR la page de l'Excel
         self.tab_report.ouvrir_reglages.connect(lambda: self._ouvrir_reglages("excel"))
 
-        self._tabs = [self.tab_config, self.tab_report, self.tab_radio, self.tab_chopchop]
-        if edition.dev():
-            self._tabs.insert(3, self.tab_wireframe)
-        self._load_initial_project()
+        self._tabs = [self.tab_config, self.tab_report, self.tab_radio,
+                      self.tab_wireframe, self.tab_chopchop]
+        if charger_projet:
+            self._load_initial_project()
         self._colonne_selon_la_vue()
 
     # ---- journal (colonne de droite) ------------------------------------------
@@ -406,10 +402,11 @@ class BidouilleWindow(QMainWindow):
             elif clic is not b_jeter:
                 return
 
-        for t in self._tabs:
-            fn = getattr(t, "reload", None)
-            if fn:
-                fn()
+        with curseur_attente("Rechargement du rapport…"):
+            for t in self._tabs:
+                fn = getattr(t, "reload", None)
+                if fn:
+                    fn()
         self._update_config_label()
         self.journal.info(
             "↻ Tout rechargé : modèle, config, Excel des indicateurs, groupes "
@@ -432,6 +429,7 @@ class BidouilleWindow(QMainWindow):
         self.tab_chopchop.set_project(self.project)   # reanalyse differee
         self.tab_radio.reload()                       # idem
 
+    @curseur_attente("Ouverture du rapport…")
     def _set_project(self, pbip):
         project = Project(pbip)
         try:
@@ -464,7 +462,7 @@ class BidouilleWindow(QMainWindow):
                                    + str(project.model_dir or "Aucun modèle local") + "\n\nCliquer pour ouvrir un "
                                    "rapport récent ou un autre.")
         self.btn_sauvegardes.setEnabled(True)
-        self.setWindowTitle(APP_NAME + " " + edition.libelle() + " · " + project.name)
+        self.setWindowTitle(APP_NAME + " " + edition.VERSION + " · " + project.name)
         self._update_config_label()
         for t in self._tabs:
             t.set_project(project)
@@ -560,7 +558,8 @@ class BidouilleWindow(QMainWindow):
         if not self.project:
             return
         from tabs.dialog_backups import BackupsDialog
-        dlg = BackupsDialog(self.project.folder, self, on_restored=self._apres_restauration)
+        dlg = BackupsDialog(self.project.folder, self, on_restored=self._apres_restauration,
+                            model_dir=self.project.model_dir)
         dlg.exec_() if hasattr(dlg, "exec_") else dlg.exec()
 
     def _apres_restauration(self, rep):
@@ -577,8 +576,10 @@ class BidouilleWindow(QMainWindow):
 def main():
     app = QApplication(sys.argv)
     apply_app_theme(app, APP_EMOJI, "ChopChop.BIdouille")
-    win = BidouilleWindow()
+    win = BidouilleWindow(charger_projet=False)
     win.show()
+    AttenteGlobale(win)
+    QTimer.singleShot(0, win._load_initial_project)
     # exec_ (PyQt5) / exec (PySide6/Qt6)
     sys.exit(app.exec_() if hasattr(app, "exec_") else app.exec())
 

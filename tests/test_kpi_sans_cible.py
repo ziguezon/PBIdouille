@@ -34,13 +34,13 @@ from pathlib import Path
 
 FIT = Path(__file__).resolve().parent.parent
 # les projets Power BI vivent HORS de l'outil (cf. moteurs/chemins.py)
-PBI = FIT.parent / "PowerBI"
-if os.environ.get("PBIDOUILLE_PROJETS", "").strip():
-    PBI = Path(os.environ["PBIDOUILLE_PROJETS"].strip())
+PBI = FIT.parent / "PowerBI_tests"   # copie figée, cf. tests/_fixture.py
+if os.environ.get("PBIDOUILLE_PROJETS_TESTS", "").strip():
+    PBI = Path(os.environ["PBIDOUILLE_PROJETS_TESTS"].strip())
 sys.path.insert(0, str(FIT / "bidouille"))
 sys.path.insert(0, str(FIT / "bidouille" / "moteurs"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _fixture import exiger_projet, PROJET_DEMO   # noqa: E402
+from _fixture import exiger_projet, PROJET_DEMO, retirer_cibles   # noqa: E402
 
 exiger_projet(PBI, PROJET_DEMO)
 
@@ -110,6 +110,7 @@ for s in (".Report", ".SemanticModel"):
     shutil.copytree(PBI / (PROJ + s), c / (PROJ + s))
 R = c / (PROJ + ".Report")
 M = c / (PROJ + ".SemanticModel")
+retirer_cibles(M)                    # on part d'un modele sans cible
 tables = M / "definition" / "tables"
 
 kpis = pc.kpis_from_parameter(M, FP)
@@ -367,6 +368,7 @@ for s in (".Report", ".SemanticModel"):
     shutil.copytree(PBI / (PROJ + s), c / (PROJ + s))
 R = c / (PROJ + ".Report")
 M = c / (PROJ + ".SemanticModel")
+retirer_cibles(M)                    # on part d'un modele sans cible
 kpis5 = pc.kpis_from_parameter(M, FP)
 AVEC5, SANS5 = kpis5[:2], kpis5[2:]
 if TPL not in AVEC5:

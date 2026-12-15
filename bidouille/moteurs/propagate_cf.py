@@ -231,7 +231,7 @@ def kpis_from_parameter(semantic_dir: Path, field_parameter: str = FIELD_PARAMET
     # parenthèse fermante, ancrée par « ), <ordre>, "<KPI>" ». Le 4e élément
     # (Indicateur) est le nom du KPI.
     rows = re.findall(
-        r'\(\s*"[^"]*"\s*,\s*NAMEOF\(.*?\)\s*,\s*\d+\s*,\s*"([^"]+)"', text
+        r'NAMEOF\(.*?\)\s*,\s*\d+\s*,\s*"([^"]+)"', text
     )
     out: list[str] = []
     for kpi in rows:
@@ -247,7 +247,7 @@ def kpis_from_parameter(semantic_dir: Path, field_parameter: str = FIELD_PARAMET
 # mêmes réglages de propagation : un fichier PAR rapport les faisait diverger à
 # chaque nouvelle copie. Pas dans measures_config.json, qui voyage d'un rapport
 # à l'autre : y écrire des noms de KPI le rendrait faux dès sa réutilisation
-# ailleurs (même raison que pour kpiTables, cf. read_kpi_tables).
+# ailleurs.
 #
 # Contrepartie assumée : deux rapports DIFFÉRENTS dans un même dossier
 # partageraient aussi leurs groupes. Un KPI absent d'un modèle y est ignoré
@@ -428,7 +428,8 @@ def read_fp_maps(semantic_dir: Path, field_parameter: str = FIELD_PARAMETER):
       reverse[nom de mesure]          -> (KPI, Calcul, Branche).
     Source de vérité pour propager une mesure vers un autre KPI/branche SANS
     parser son nom : chaque rangée est « ("aff", NAMEOF([mesure]), ordre,
-    "Indicateur", "Calcul", "Branche") ». Gère nativement les cibles dont la
+    "Indicateur", "Calcul", "Branche") », où "aff" peut aussi être un
+    libellé lu par LOOKUPVALUE. Gère nativement les cibles dont la
     branche n'est PAS juste après le KPI (« Weight cible YTD »)."""
     tmdl = semantic_dir / "definition" / "tables" / f"{field_parameter}.tmdl"
     forward: dict = {}
@@ -437,7 +438,7 @@ def read_fp_maps(semantic_dir: Path, field_parameter: str = FIELD_PARAMETER):
         return forward, reverse
     text = lire_texte(tmdl)
     for m in re.finditer(
-        r'\(\s*"[^"]*"\s*,\s*NAMEOF\(\s*\[([^\]]+)\]\s*\)\s*,\s*\d+\s*,'
+        r'NAMEOF\(\s*\[([^\]]+)\]\s*\)\s*,\s*\d+\s*,'
         r'\s*"([^"]*)"\s*,\s*"([^"]*)"\s*,\s*"([^"]*)"\s*\)', text):
         measure, kpi, calcul, branche = m.group(1), m.group(2), m.group(3), m.group(4)
         forward[(kpi, calcul, branche)] = measure
@@ -596,8 +597,12 @@ def swap_kpi_branch(value: str, src_kpi: str, src_branch: str,
     if racine is not None:
         calcul = fp_reverse[racine][1]
         reste = value[len(prefix) + len(racine):]
-        # branche visée, puis SANS branche (le « commun aux branches »)
-        for br in (dst_branch, ""):
+        # branche visée, puis SANS branche (le « commun aux branches »). Le
+        # Réel porte au paramètre la Branche de la mesure de base (« Réel ») :
+        # c'est par elle qu'une branche retrouve son Réel (« Weight cible YTD »
+        # -> « Weight cible »), le nom seul ne le permet pas
+        base_br = ((fp_reverse or {}).get(dst_kpi) or ("", "", ""))[2]
+        for br in ((dst_branch, "") if dst_branch else ("", base_br)):
             tgt = (fp_forward or {}).get((dst_kpi, calcul, br))
             if tgt:
                 candidats.append(prefix + tgt + reste)
@@ -1060,6 +1065,24 @@ def _posees_ecrites(posees) -> list:
             for sel, props in sorted(par_sel.items())]
 
 
+def _mesures_affichees(data) -> list:
+    """Les mesures que le visuel montre : celles de ses puits de champs."""
+    etat = (((data.get("visual") or {}).get("query") or {}).get("queryState")) or {}
+    out = []
+    for role in etat.values() if isinstance(etat, dict) else ():
+        for p in (role or {}).get("projections") or ():
+            m = ((p or {}).get("field") or {}).get("Measure") or {}
+            if m.get("Property"):
+                out.append(m["Property"])
+    return out
+
+
+def journal_replis(maitre, replis, log) -> None:
+    if maitre and replis:
+        log(f"{len(replis)} visuel(s) montrent le Réel et la branche {maitre} à la "
+            "fois : le Réel y reste maître, comme sans face maîtresse.")
+
+
 def process_visual(path: Path, template: str, targets: list[str], *,
                    entity: str = ENTITY, branches=BRANCHES,
                    verbose: bool = False, dry_run: bool = False, log=print,
@@ -1067,7 +1090,8 @@ def process_visual(path: Path, template: str, targets: list[str], *,
                    known=None, communes=None, sans_equiv=None,
                    kpis_connus=None, cibles=None,
                    cellules=None, classer=None,
-                   superposer=False, memoire=None) -> int:
+                   superposer=False, memoire=None, maitre="",
+                   replis=None) -> int:
     """Aligne, dans chaque liste de visual.objects, les KPI cibles sur le KPI
     template : les entrées visant le template sont clonées vers chaque cible,
     et celles que le template ne porte PLUS sont retirées des cibles (miroir).
@@ -1088,7 +1112,21 @@ def process_visual(path: Path, template: str, targets: list[str], *,
     variation) et les `targets` des gabarits de groupe — il passe DESSOUS,
     propriété par propriété (cf. superposer_entrees), sans miroir. `memoire`
     : ce qu'on a posé sur ces gabarits dans ce visuel, {gabarit: {clé
-    d'objet: [...]}}, tenu à jour ici."""
+    d'objet: [...]}}, tenu à jour ici.
+
+    `maitre` : la FACE MAÎTRESSE, "" pour le Réel (le défaut), sinon une
+    branche (« YTD »). Ses entrées irriguent toutes les faces, Réel compris ;
+    celles des autres faces qui lui correspondent en sont des copies,
+    régénérées. Pour un rapport monté sur les mesures d'une branche, puis mis
+    en paramètre de champ : son formatage descend alors vers le Réel.
+
+    Seulement dans un visuel qui ne MONTRE que cette face : un graphique qui
+    trace la ligne Réel et la ligne YTD garde le Réel pour maître, comme
+    avant : y recopier le YTD restylerait la ligne Réel. Sa clé
+    « page/visuel » va dans `replis`."""
+    maitre = maitre or ""
+    # la branche maîtresse doit être reconnue même si elle n'est pas cochée
+    branches = list(branches) + ([maitre] if maitre and maitre not in branches else [])
     data = json.loads(lire_texte(path))
     objects = (data.get("visual") or {}).get("objects")
     if not isinstance(objects, dict):
@@ -1117,6 +1155,17 @@ def process_visual(path: Path, template: str, targets: list[str], *,
         """KPI visé par ce metadata (Réel ou branche), sinon None."""
         return kpi_de(md, _managed, entity)
 
+    if maitre:
+        faces = set()
+        for nom in _mesures_affichees(data):
+            kpi = _managed_kpi(nom)
+            if kpi is not None:
+                faces.add(detect_branch(nom, kpi, branches, entity, fp_reverse))
+        if faces - {maitre}:
+            maitre = ""
+            if replis is not None:
+                replis.add(f"{path.parents[2].name}/{path.parent.name}")
+
     # les étiquettes de référence du visuel (cartes) : id -> variation montrée
     emplacements = (emplacements_de(objects, classer, _managed, entity)
                     if cellules is not None else {})
@@ -1124,15 +1173,19 @@ def process_visual(path: Path, template: str, targets: list[str], *,
     def _variation(e, kpi, cle):
         return variation_entree(e, kpi, classer, emplacements, entity, cle)
 
+    def _branche(e, kpi):
+        return detect_branch(entry_metadata(e), kpi, branches, entity, fp_reverse)
+
     def _face_reel(e, kpi):
-        """(branche, sélecteur ramené au Réel, signature ramenée au Réel)
-        d'une entrée de `kpi` — la signature a la forme d'entry_key."""
+        """(branche, sélecteur ramené à la face maîtresse, signature ramenée
+        à la face maîtresse) d'une entrée de `kpi`, la signature ayant la forme
+        d'entry_key. La face maîtresse est le Réel, sauf `maitre`."""
         md = entry_metadata(e)
         b = detect_branch(md, kpi, branches, entity, fp_reverse)
-        base_md = (swap_kpi_branch(md, kpi, b, kpi, "", entity, fp_forward,
-                                   fp_reverse) if b else md)
+        base_md = (swap_kpi_branch(md, kpi, b, kpi, maitre, entity, fp_forward,
+                                   fp_reverse) if b != maitre else md)
         sel = dict(e.get("selector") or {}) if isinstance(e, dict) else {}
-        if b:
+        if b != maitre:
             sel["metadata"] = base_md
         sid, order = _selector_id_order(e)
         props = ()
@@ -1153,7 +1206,7 @@ def process_visual(path: Path, template: str, targets: list[str], *,
 
         def est_face(e, kpi):
             b, sel, sig = _face_reel(e, kpi)
-            return bool(b) and (sig in cles or sel in sels)
+            return b != maitre and (sig in cles or sel in sels)
         return est_face
 
     def _dans_la_passe(e, cle) -> bool:
@@ -1256,11 +1309,11 @@ def process_visual(path: Path, template: str, targets: list[str], *,
         #   (cf. _faces) : régénérée depuis le Réel, jamais source. Seule une
         #   entrée de branche sans Réel en face sert de source (branche seule
         #   formatée).
+        # (« Réel » ci-dessous : la face maîtresse, cf. `maitre`)
         reel_keys = {entry_key(e) for e in template_entries
-                     if not detect_branch(entry_metadata(e), template, branches, entity, fp_reverse)}
+                     if _branche(e, template) == maitre}
         est_face = _faces([e for e in template_entries
-                           if not detect_branch(entry_metadata(e), template,
-                                                branches, entity, fp_reverse)])
+                           if _branche(e, template) == maitre])
         sources = [e for e in template_entries if not est_face(e, template)]
 
         # signatures que le visuel DOIT porter à la fin : celles du template
@@ -1303,9 +1356,7 @@ def process_visual(path: Path, template: str, targets: list[str], *,
                     dessous.append(clone)
                 # ses faces suivent son Réel : le maître n'y passe pas dessous
                 face_du_gabarit = _faces(
-                    [e for e in siennes + dessous
-                     if not detect_branch(entry_metadata(e), kpi, branches,
-                                          entity, fp_reverse)])
+                    [e for e in siennes + dessous if _branche(e, kpi) == maitre])
                 dessous = [c for c in dessous if not face_du_gabarit(c, kpi)]
                 dessus = [e for e in siennes if not face_du_gabarit(e, kpi)]
                 if not dessous and not dessus:
@@ -1338,7 +1389,8 @@ def process_visual(path: Path, template: str, targets: list[str], *,
             # mesures YTD) décrit un état propre à cette branche : elle reste
             # DANS SA BRANCHE. Sans ça, elle recréerait des entrées sur les
             # faces Réel — dont celle du template qu'on vient de supprimer.
-            dst_branches = ([""] + list(branches)) if not src_branch else [src_branch]
+            dst_branches = (list(dict.fromkeys(["", maitre] + list(branches)))
+                            if src_branch == maitre else [src_branch])
             # on génère pour chaque KPI cible ET chaque branche visée,
             # en sautant l'entrée template elle-même (même KPI + même branche)
             src_var = (_variation(tpl_entry, template, key)
@@ -1541,7 +1593,7 @@ def propagate(report_dir, template_kpi, *, branches=BRANCHES, targets=None,
               dry_run: bool = False, verbose: bool = False, log=print,
               backup_dir=None, cible_folders=(), cellules=None, classer=None,
               contexte=None, entete=None, superposer=False,
-              memoire=None, portee=None) -> int:
+              memoire=None, portee=None, maitre="", replis=None) -> int:
     """Propage le formatage conditionnel du KPI template vers tous les KPI (et
     toutes les branches) dans les visual.json du rapport. Retourne le nombre
     total d'entrées écrites. Point d'entrée commun CLI (main) et UI (Atelier) :
@@ -1619,7 +1671,7 @@ def propagate(report_dir, template_kpi, *, branches=BRANCHES, targets=None,
                            known=known, communes=communes, sans_equiv=sans_equiv,
                            kpis_connus=kpis_connus, cibles=cibles,
                            cellules=cellules, classer=classer,
-                           superposer=superposer,
+                           superposer=superposer, maitre=maitre, replis=replis,
                            memoire=(None if memoire is None else memoire.setdefault(
                                f"{visual_json.parents[2].name}/"
                                f"{visual_json.parent.name}", {})))
@@ -1876,8 +1928,8 @@ def contexte_modele(report_dir, field_parameter=FIELD_PARAMETER,
     mesures existantes, les cibles. Une grille de N sources le lit UNE fois
     (cf. `contexte` dans propagate).
 
-    Paramètre de champ illisible : on ne l'exige que si les cibles n'ont pas
-    été données explicitement — l'ancien comportement de propagate."""
+    Paramètre de champ absent ou sans rangée : on ne l'exige que si les KPI
+    n'ont pas été donnés (`targets`)."""
     report_dir = Path(report_dir)
     try:
         semantic_dir, _ = chemins.modele_du_rapport(report_dir)
@@ -1890,12 +1942,21 @@ def contexte_modele(report_dir, field_parameter=FIELD_PARAMETER,
     except SystemExit:
         if not targets:
             raise
-        kpis_connus = list(targets)
+        kpis_connus = []
+    kpis_connus = kpis_connus or list(targets or ())
     fp_forward, fp_reverse = read_fp_maps(semantic_dir, field_parameter)
     return {"semantic_dir": semantic_dir, "kpis_connus": kpis_connus,
             "fp_forward": fp_forward, "fp_reverse": fp_reverse,
             "known": measures_of_model(semantic_dir),
             "cibles": cibles_of_model(semantic_dir, cible_folders)}
+
+
+def journal_maitre(maitre, log) -> None:
+    """Dit au journal quelle face irrigue les autres, quand ce n'est pas le Réel."""
+    if maitre:
+        log(f"Face maîtresse : {maitre}. Son formatage est recopié sur le Réel "
+            "et les autres branches, dans les visuels qui ne montrent que la "
+            f"face {maitre} ; ce qui n'existe que sur une autre face y reste.")
 
 
 def journal_contexte(ctx, cible_folders, log) -> None:
@@ -3184,7 +3245,8 @@ def retraits_prevus(analyse, grille, portee=None) -> list:
 
 def _executer_passes(report_dir, grille, *, branches, entity, field_parameter,
                      dry_run, verbose, log, cible_folders, classer, contexte,
-                     titre, entete_passe, memoire=None, portee=None) -> tuple:
+                     titre, entete_passe, memoire=None, portee=None,
+                     maitre="", replis=None) -> tuple:
     """Une passe par source de la grille, sous UNE session de sauvegarde.
     Rend (total, session, sources).
 
@@ -3210,7 +3272,8 @@ def _executer_passes(report_dir, grille, *, branches, entity, field_parameter,
                            cible_folders=cible_folders,
                            cellules=_CouchesDe(grille, u, gabarits),
                            classer=classer, contexte=contexte, entete=[],
-                           superposer=True, memoire=memoire, portee=portee)
+                           superposer=True, memoire=memoire, portee=portee,
+                           maitre=maitre, replis=replis)
     sources = grille.sources()
     for s in sources:
         log("")
@@ -3221,7 +3284,8 @@ def _executer_passes(report_dir, grille, *, branches, entity, field_parameter,
                            verbose=verbose, log=log, backup_dir=session,
                            cible_folders=cible_folders,
                            cellules=grille.cases_de(s), classer=classer,
-                           contexte=contexte, entete=[], portee=portee)
+                           contexte=contexte, entete=[], portee=portee,
+                           maitre=maitre, replis=replis)
     return total, session, sources
 
 
@@ -3229,7 +3293,8 @@ def propagate_regles(report_dir, regles=None, *, branches=BRANCHES,
                      toutes_branches=None, entity: str = ENTITY,
                      field_parameter: str = FIELD_PARAMETER, variations=None,
                      dry_run: bool = False, verbose: bool = False, log=print,
-                     regles_json=None, cible_folders=(), portee=None) -> int:
+                     regles_json=None, cible_folders=(), portee=None,
+                     kpis=None, maitre="") -> int:
     """La propagation selon la GRILLE DES SOURCES (propagation.json).
 
     Une passe par source — la base, puis chaque KPI dont d'autres copient
@@ -3244,7 +3309,10 @@ def propagate_regles(report_dir, regles=None, *, branches=BRANCHES,
     measures_config.json voisin du rapport. `toutes_branches` : les branches
     du modèle, pour CLASSER les mesures ; `branches` ne dit que celles à
     synthétiser. `portee` : les pages et visuels à traiter, None = tout le
-    rapport (cf. « la portée »).
+    rapport (cf. « la portée »). `kpis` : ceux d'un modèle SANS paramètre de
+    champ ; le paramètre de champ, s'il existe, garde le dernier mot.
+    `maitre` : la face qui irrigue les autres, "" = le Réel (cf.
+    process_visual).
 
     Tout est validé AVANT la première écriture : des règles fautives ne
     produisent jamais un rapport à moitié propagé."""
@@ -3260,7 +3328,7 @@ def propagate_regles(report_dir, regles=None, *, branches=BRANCHES,
             "au moins le gabarit de base.")
     if variations is None:
         variations = variations_du_config(_config_voisin(report_dir))
-    ctx = contexte_modele(report_dir, field_parameter, cible_folders)
+    ctx = contexte_modele(report_dir, field_parameter, cible_folders, kpis)
     kpis = list(ctx["kpis_connus"])
     if regles.get("anciens_groupes"):
         # un ancien fichier garde ses verdicts : mêmes refus, mêmes mots
@@ -3277,6 +3345,7 @@ def propagate_regles(report_dir, regles=None, *, branches=BRANCHES,
                          "écrit :\n  · " + "\n  · ".join(erreurs))
 
     journal_contexte(ctx, cible_folders, log)
+    journal_maitre(maitre, log)
     for ligne in grille.resume():
         log(ligne)
     for a in avertissements:
@@ -3292,6 +3361,7 @@ def propagate_regles(report_dir, regles=None, *, branches=BRANCHES,
     chemin_memoire = memoire_path(report_dir)
     memoire = lire_memoire(chemin_memoire)
     memoire_avant = _canon(memoire)
+    replis: set = set()
     total, session, sources = _executer_passes(
         report_dir, grille, branches=list(branches), entity=entity,
         field_parameter=field_parameter, dry_run=dry_run, verbose=verbose,
@@ -3299,7 +3369,7 @@ def propagate_regles(report_dir, regles=None, *, branches=BRANCHES,
         contexte=ctx, titre="Propagation",
         entete_passe=lambda s: (f"--- source « {s} » "
                                 + ("(base) ---" if s == grille.base else "---")),
-        memoire=memoire, portee=portee)
+        memoire=memoire, portee=portee, maitre=maitre, replis=replis)
     _elaguer_memoire(memoire, report_dir)
     if session is not None and _canon(memoire) != memoire_avant:
         # la mémoire suit le rapport : restaurer la sauvegarde la remet
@@ -3316,6 +3386,7 @@ def propagate_regles(report_dir, regles=None, *, branches=BRANCHES,
                       + ("" if not portee else
                          " ; portée : " + decrire_portee(report_dir, portee)))
     log("")
+    journal_replis(maitre, replis, log)
     log("Aucun changement." if total == 0 else
         f"Terminé : {total} entrée(s) au total, {len(sources)} source(s).")
     return total
@@ -3406,25 +3477,34 @@ def propagate_branches(report_dir, *, branches=BRANCHES, kpis=None,
                        entity: str = ENTITY,
                        field_parameter: str = FIELD_PARAMETER,
                        dry_run: bool = False, verbose: bool = False,
-                       log=print, cible_folders=(), portee=None) -> int:
+                       log=print, cible_folders=(), portee=None,
+                       maitre="") -> int:
     """Chaque ICP vers SES branches : le Réel de chacun est recopié sur ses
     faces de branche, rien ne passe d'un ICP à un autre. La grille des
     sources n'est pas lue. Une seule session de sauvegarde pour le tout.
 
     `branches` : celles à remplir (au moins une). `kpis` : None = tous les
-    ICP du paramètre de champ. `portee` : comme pour propagate_regles."""
+    ICP du paramètre de champ. `portee` : comme pour propagate_regles.
+    `maitre` : une branche (« YTD ») à recopier sur le Réel et les autres
+    branches, à la place du Réel (cf. process_visual)."""
     report_dir = Path(report_dir)
     portee = _portee(portee)
-    branches = [b for b in branches if b]
-    if not branches:
+    maitre = maitre or ""
+    branches = [b for b in branches if b and b != maitre]
+    if not branches and not maitre:
         raise SystemExit("Aucune branche cochée : rien à remplir. Cocher au "
                          "moins une branche (YTD, par exemple).")
     ctx = contexte_modele(report_dir, field_parameter, cible_folders, kpis)
     kpis_connus = ctx["kpis_connus"]
     kpis = [k for k in (kpis or kpis_connus)]
 
-    log("Vers les branches seulement : le Réel de chaque ICP sur ses "
-        "branches (" + ", ".join(branches) + "), sans gabarit.")
+    if maitre:
+        log(f"Vers les branches seulement : la branche {maitre} de chaque ICP "
+            "sur son Réel" + ("".join(", " + b for b in branches))
+            + ", sans gabarit.")
+    else:
+        log("Vers les branches seulement : le Réel de chaque ICP sur ses "
+            "branches (" + ", ".join(branches) + "), sans gabarit.")
     log(f"ICP          : {len(kpis)}")
     journal_contexte(ctx, cible_folders, log)
     if not journal_portee(report_dir, portee, log):
@@ -3440,12 +3520,14 @@ def propagate_branches(report_dir, *, branches=BRANCHES, kpis=None,
         log(f"Sauvegardes  : {session.dir} (visuels modifiés seulement)")
 
     communes: set = set()
+    replis: set = set()
     par_kpi: dict = {}
     total = 0
     visuels = set()
     for vj in visuels_de_la_portee(report_dir, portee):
         for k in kpis:
             n = process_visual(vj, k, [k], entity=entity, branches=branches,
+                               maitre=maitre, replis=replis,
                                verbose=verbose, dry_run=dry_run, log=log,
                                backup_dir=session,
                                fp_forward=ctx["fp_forward"],
@@ -3472,10 +3554,12 @@ def propagate_branches(report_dir, *, branches=BRANCHES, kpis=None,
 
     if session is not None:
         session.close(f"{total} entrée(s) sur {len(visuels)} visuel(s), "
-                      f"vers les branches {', '.join(branches)}"
+                      + (f"depuis la branche {maitre}" if maitre else
+                         f"vers les branches {', '.join(branches)}")
                       + ("" if not portee else
                          " ; portée : " + decrire_portee(report_dir, portee)))
     log("")
+    journal_replis(maitre, replis, log)
     log("Aucun changement." if total == 0 else
         f"Terminé : {total} entrée(s) sur {len(visuels)} visuel(s), "
         f"{len(par_kpi)} ICP.")

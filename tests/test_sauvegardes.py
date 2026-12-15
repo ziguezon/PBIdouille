@@ -29,9 +29,9 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 FIT = Path(__file__).resolve().parent.parent
 # les projets Power BI vivent HORS de l'outil (cf. moteurs/chemins.py)
-PBI = FIT.parent / "PowerBI"
-if os.environ.get("PBIDOUILLE_PROJETS", "").strip():
-    PBI = Path(os.environ["PBIDOUILLE_PROJETS"].strip())
+PBI = FIT.parent / "PowerBI_tests"   # copie figée, cf. tests/_fixture.py
+if os.environ.get("PBIDOUILLE_PROJETS_TESTS", "").strip():
+    PBI = Path(os.environ["PBIDOUILLE_PROJETS_TESTS"].strip())
 sys.path.insert(0, str(FIT))
 sys.path.insert(0, str(FIT / "bidouille"))
 sys.path.insert(0, str(FIT / "bidouille" / "moteurs"))
@@ -316,12 +316,8 @@ fen = application.BidouilleWindow()
 titres = [fen.tabs.tabText(i) for i in range(fen.tabs.count())]
 print("   onglets :", titres)
 check("Mesures en tete", titres[0] == "Mesures")
-# le Wireframe n'existe qu'en edition dev (cf. core/edition.py)
-_dev = application.edition.dev()
-attendus = (["Rapport", "Radiographie 🩻", "Wireframe", "ChopChop 🪓"]
-            if _dev else ["Rapport", "Radiographie 🩻", "ChopChop 🪓"])
 check("les autres suivent dans le meme ordre qu'avant",
-      titres[1:] == attendus)
+      titres[1:] == ["Rapport", "Radiographie 🩻", "Wireframe", "ChopChop 🪓"])
 check("« Enregistrer puis recharger » touche tous les onglets affiches",
       len(fen._tabs) == len(titres) and fen._tabs[0] is fen.tab_config)
 from qtpy.QtWidgets import QPushButton as _QPB                 # noqa: E402
@@ -338,6 +334,17 @@ import generate_measures as gm                                # noqa: E402
 modele = c9 / (PROJ + ".SemanticModel")
 conf = json.loads((c9 / "measures_config.json").read_text(encoding="utf-8"))
 mesures_tmdl = modele / "definition" / "tables" / "_mesures.tmdl"
+# le projet est deja a jour : on retire une mesure generee pour que la
+# generation ait vraiment quelque chose a ecrire
+import re                                                     # noqa: E402
+_t = mesures_tmdl.read_text(encoding="utf-8")
+# un bloc = de « measure » a la prochaine ligne d'un seul retrait
+_m = next((m for m in re.finditer(r"^\t(?:///[^\n]*\n\t)?measure '([^']+)'.*?"
+                                  r"(?=^\t(?!\t)|\Z)", _t, re.M | re.S)
+           if "annotation MeasureVariation" in m.group(0)), None)
+check("une mesure generee a retirer : " + (_m.group(1) if _m else "aucune"),
+      _m is not None)
+mesures_tmdl.write_text(_t[:_m.start()] + _t[_m.end():], encoding="utf-8")
 avant = mesures_tmdl.read_text(encoding="utf-8")
 stats = gm.generate(modele, conf, dry_run=False, log=lambda *_: None)
 check("des mesures ont ete ecrites",

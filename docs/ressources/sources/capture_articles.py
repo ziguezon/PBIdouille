@@ -4,8 +4,9 @@ l'Arbre des mesures, les Paramètres de champ et l'onglet Rapport.
     py docs\\ressources\\sources\\capture_articles.py [section ...]
 
 Sections : reglages, variations, arbre, parametres, rapport ; aucune = toutes.
-Les articles 5 et 6 ont leurs scripts (capture_sources.py,
-capture_radiographie.py), la vue d'ensemble aussi (capture_vue.py).
+Les articles 5, 6 et 6.1 ont leurs scripts (capture_sources.py,
+capture_radiographie.py, capture_lignage.py), la vue d'ensemble aussi
+(capture_vue.py).
 
 Chaque section travaille sur sa propre COPIE du projet de démonstration, sous
 C:\\Users\\Public\\PBIdouille_demo (un chemin neutre, si jamais il paraît),
@@ -27,7 +28,6 @@ from pathlib import Path
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 os.environ.setdefault("QT_QPA_FONTDIR", "C:/Windows/Fonts")
-os.environ.pop("PBIDOUILLE_DEV", None)
 ICI = Path(__file__).resolve().parent
 OUTIL = ICI.parents[2]                               # PBIdouille/
 IMAGES = ICI.parent / "images"
@@ -38,8 +38,6 @@ import chemins                                       # noqa: E402
 from _fixture import ajouter_cibles, reglages_jetables   # noqa: E402
 
 reglages_jetables("capture_articles")
-from core import edition                             # noqa: E402
-edition.MARQUEUR_DEV = BASE / "pas_de_dev_ici"       # captures en PRODUCTION
 
 import generate_measures as gm                       # noqa: E402
 import openpyxl                                      # noqa: E402
@@ -297,7 +295,6 @@ def parametres():
     choisir("P_Indicateurs_parCalcul")
     ap.montrer_table("P_Indicateurs_parCalcul", "Weight")
     page = ct.inner.currentWidget()
-    page.setSizes([430, 560])
     sauver(page, "parametres_onglet")
     # une table neuve : YTD seulement, sans les cibles
     ed._specs.append(dict(copy.deepcopy(gm.FP_TABLE_DEFAUT), name="P_YTD_seul"))

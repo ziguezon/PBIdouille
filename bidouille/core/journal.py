@@ -63,6 +63,8 @@ MARGE_MESSAGE, MARGE_REGLE = 5, 8
 # d'éléments une énumération reste sur une ligne (repliée dans la colonne
 # des valeurs) plutôt qu'une valeur par rangée
 COL_CLE, MAX_RANGEES = 136, 12
+# la même, pour le bilan d'un run (deux clés courtes)
+COL_BILAN = 84
 # TIROIRS : un run terminé qui a écrit plus de PLI_SEUIL lignes se replie
 # sur sa bannière ; la flèche de tête dit l'état, un clic le change.
 PLI_SEUIL = 6
@@ -70,7 +72,8 @@ PLI_SEUIL = 6
 # se voit, et il dit qu'on peut cliquer
 FLECHE_OUVERT, FLECHE_REPLIE = "▼", "▶"
 # étiquettes posées sur les blocs (propriétés de format) : la bannière
-# d'un run, le trait entre deux entrées, l'état replié d'une bannière
+# d'un run, son bilan, le trait entre deux entrées, l'état replié d'une
+# bannière
 ROLE, REPLIE = QTextFormat.UserProperty + 1, QTextFormat.UserProperty + 2
 # le trait entre deux entrées : le même que celui des poignées de volets
 REGLE = TRAIT
@@ -273,10 +276,13 @@ class Journal(QWidget):
         self._etiqueter(self._fin_run.block(), ROLE, "banniere")
         self.demarre.emit()
 
-    def fin(self, resume: str = "", echec: bool = False) -> None:
+    def fin(self, resume: str = "", echec: bool = False, bilan=()) -> None:
         """Fin d'un run : le verdict et la durée s'inscrivent SUR la bannière
         — en haut, là où l'œil arrive — et dans l'entête. Sans `lancement`
-        préalable, on n'invente pas de durée."""
+        préalable, on n'invente pas de durée.
+
+        `bilan` : des rangées (clé, [(texte, couleur)]) posées juste sous la
+        bannière. Elles restent visibles quand le tiroir est fermé."""
         duree = ""
         if self._t0 is not None:
             secondes = time.monotonic() - self._t0
@@ -301,8 +307,11 @@ class Journal(QWidget):
                     if self._avert:
                         c.insertText(f"   ⚠ {self._avert}",
                                      self._format(YELLOW, True))
+            if bilan:
+                with self._lecture_preservee():
+                    self._poser_bilan(self._banniere.block(), bilan)
             if len(details) > PLI_SEUIL and not echec:
-                self._replier(banniere, True)
+                self._replier(self._banniere.block(), True)
         else:                            # vidé en plein run, ou fin orpheline
             self._dans_un_message(verdict, couleur, gras=True)
         if self._entete:
@@ -389,9 +398,11 @@ class Journal(QWidget):
     # ---- tiroirs -----------------------------------------------------------------
 
     def _details(self, banniere) -> list:
-        """Les blocs du tiroir d'une bannière : tout ce qui suit, jusqu'au
-        trait qui la sépare de l'entrée plus ancienne (ou la fin)."""
+        """Les blocs du tiroir d'une bannière : tout ce qui suit son bilan,
+        jusqu'au trait qui la sépare de l'entrée plus ancienne (ou la fin)."""
         blocs, b = [], banniere.next()
+        while b.isValid() and b.blockFormat().property(ROLE) == "bilan":
+            b = b.next()
         while b.isValid() and b.blockFormat().property(ROLE) not in (
                 "trait", "banniere"):
             blocs.append(b)
@@ -440,13 +451,18 @@ class Journal(QWidget):
 
     def _banniere_sous(self, pos):
         """La bannière sous ce point de la vue, ou None — seulement si le
-        point est SUR elle (pas dans le vide sous la dernière ligne)."""
+        point est SUR elle ou sur son bilan (pas dans le vide sous la
+        dernière ligne)."""
         bloc = self.vue.cursorForPosition(pos).block()
-        if bloc.blockFormat().property(ROLE) != "banniere":
+        if bloc.blockFormat().property(ROLE) not in ("banniere", "bilan"):
             return None
         r = self.vue.document().documentLayout().blockBoundingRect(bloc)
         y = pos.y() + self.vue.verticalScrollBar().value()
-        return bloc if r.top() <= y <= r.bottom() else None
+        if not r.top() <= y <= r.bottom():
+            return None
+        while bloc.isValid() and bloc.blockFormat().property(ROLE) == "bilan":
+            bloc = bloc.previous()
+        return bloc
 
     def eventFilter(self, obj, ev):
         if obj is self.vue.viewport():
@@ -535,6 +551,27 @@ class Journal(QWidget):
                 if i == 0:
                     fin.insertText(cle + "\t", self._format(TEXT_MUTED))
                 fin.insertText(valeur, self._format(TEXT_DIM))
+
+    def _poser_bilan(self, banniere, rangees) -> None:
+        """Le bilan d'un run, sous sa bannière. Les espaces d'un compte sont
+        insécables : une rangée trop longue se coupe ENTRE deux comptes."""
+        c = QTextCursor(banniere)
+        c.movePosition(QTextCursor.EndOfBlock)
+        for cle, comptes in rangees:
+            c.insertBlock()
+            bf = QTextBlockFormat()      # pas celui de la bannière
+            bf.setProperty(ROLE, "bilan")
+            bf.setLeftMargin(RETRAIT + COL_BILAN)
+            bf.setTextIndent(-COL_BILAN)
+            bf.setTabPositions([_tabulation(COL_BILAN)])
+            bf.setTopMargin(MARGE_DETAIL)
+            c.setBlockFormat(bf)
+            c.setBlockCharFormat(QTextCharFormat())
+            c.insertText(cle + "\t", self._format(TEXT_MUTED))
+            for i, (texte, couleur) in enumerate(comptes):
+                if i:
+                    c.insertText(" · ", self._format(TEXT_MUTED))
+                c.insertText(texte.replace(" ", "\u00a0"), self._format(couleur))
 
     # ---- rendu ----------------------------------------------------------------
 
