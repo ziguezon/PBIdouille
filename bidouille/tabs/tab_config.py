@@ -902,10 +902,11 @@ class ConfigTab(QWidget):
         return w
 
     def _build_parametres_tab(self) -> QWidget:
-        """Mesures → Paramètres de champ : en haut l'éditeur des tables (la
-        liste, les réglages de la table choisie, les réglages communs), en
-        bas ce qu'elles contiendront (cf. ApercuParametres), recalculé à
-        chaque réglage."""
+        """Mesures → Paramètres de champ. À gauche, la liste des tables ; à
+        droite, une page par sujet, toujours atteignable : la table choisie
+        (ses réglages, et dessous ce qu'elle contiendra), les ICP de toutes
+        les tables, les réglages communs, les libellés des calculs. L'aperçu
+        (cf. ApercuParametres) se recalcule à chaque réglage."""
 
         def line(tip=None):
             e = QLineEdit()
@@ -945,17 +946,13 @@ class ConfigTab(QWidget):
         self.g_icp_colonnes = line("Colonnes qui disent l'ICP choisi, séparées par ;")
         self.g_icp_prefixe = line("Début du nom des mesures « ICP choisi ».")
         self.g_icp_prefixe.setPlaceholderText(gm.ICP_CHOISI_DEFAUT)
-        gb_fp = self._form_group("Paramètres de champ", [
-            (None, self.g_fp_enabled,
-             "Coché : les tables de la liste sont créées ou mises à jour à\n"
-             "chaque génération.\n"
-             "Décoché : le générateur n'y touche plus, elles restent dans le\n"
-             "modèle telles quelles."),
-            (None, self.g_fp_tables, None),
-        ], resume="Les tables qu'un segment utilise pour choisir ce qu'un visuel "
-                  "affiche. Autant de tables qu'il en faut, chacune avec ses "
-                  "réglages : ce qu'affichent ses rangées, et ce qu'elle garde.")
-        communs = self._form_group("Réglages communs à toutes les tables", [
+        aide_generer = (
+            "Coché : les tables de la liste sont créées ou mises à jour à\n"
+            "chaque génération.\n"
+            "Décoché : le générateur n'y touche plus, elles restent dans le\n"
+            "modèle telles quelles.")
+        self.g_fp_enabled.setToolTip(aide_generer)
+        gb_cols = self._form_group("Colonnes et valeurs des tables paramètre", [
             ("Colonne ICP :", self.g_fp_kpiColumn,
              "Nom de la colonne qui porte l'ICP dans chaque table paramètre :\n"
              "le nom de sa mesure de base. C'est la CLÉ qui la relie à la table\n"
@@ -980,17 +977,21 @@ class ConfigTab(QWidget):
              "branche.\n\n"
              "Ex. Réel → un segment Branche propose Réel et YTD.\n"
              "Vide = Base."),
+        ], resume="Les mêmes dans toutes les tables de la liste.")
+        gb_lkp = self._form_group("Libellés des ICP et relations", [
             ("Libellés (table) :", self.g_lkp_table,
-             "Table de CORRESPONDANCE ICP → libellé, pour les tables « par ICP »\n"
-             "(case libellé) et « mixtes ». Le libellé y est lu par\n"
-             "LOOKUPVALUE, dans le DAX des tables paramètre.\n\n"
+             "Table de CORRESPONDANCE ICP → libellé, là où une table affiche\n"
+             "l'ICP. Le libellé y est lu par LOOKUPVALUE, dans le DAX des\n"
+             "tables paramètre.\n\n"
              "Ex. TD_Indicateurs"),
             ("Libellés (colonne clé) :", self.g_lkp_key,
              "Colonne de cette table qui contient le NOM DE LA MESURE de l'ICP :\n"
              "la clé de recherche.\n\n"
              "Ex. mesure"),
-            ("Libellés (colonne affichée) :", self.g_lkp_label,
-             "Colonne de cette table qui contient le LIBELLÉ affiché.\n\n"
+            ("Libellés (colonne commune) :", self.g_lkp_label,
+             "Colonne de cette table qui contient le LIBELLÉ affiché, pour les\n"
+             "tables qui n'en choisissent pas une autre (« Table choisie »,\n"
+             "« L'ICP s'affiche par »).\n\n"
              "Ex. libelle_indicateur → « Poids » pour Weight"),
             (None, self.g_fp_relier,
              "Coché : à la génération, la colonne ICP de chaque table paramètre\n"
@@ -1013,6 +1014,8 @@ class ConfigTab(QWidget):
              "Une colonne qui a déjà une relation est laissée telle quelle, et\n"
              "une table faite à la main sous ce nom aussi.\n"
              "Décoché : rien n'est créé ni mis à jour, rien n'est supprimé."),
+        ])
+        gb_icp = self._form_group("Mesures « ICP choisi »", [
             ("ICP choisi, colonnes :", self.g_icp_colonnes,
              "Pour les mesures « ICP choisi » (case d'une variation) : les\n"
              "colonnes où un segment choisit l'ICP, séparées par ;\n"
@@ -1029,17 +1032,6 @@ class ConfigTab(QWidget):
              "prendrait ces mesures pour les siennes.\n\n"
              "Vide = " + gm.ICP_CHOISI_DEFAUT + "."),
         ])
-        rang_communs = QHBoxLayout()
-        rang_communs.addWidget(
-            self._collapsible("Réglages communs (noms de colonnes, libellés)", communs))
-        rang_communs.addWidget(self._collapsible(
-            "Libellés des calculs", self.g_fp_libelles))
-        rang_communs.addStretch()
-        rang_communs.addWidget(bouton_schema(self, "parametres"))
-        gb_fp.layout().addLayout(rang_communs, gb_fp.layout().rowCount(), 0, 1, 3)
-        gb_fp.layout().addWidget(communs, gb_fp.layout().rowCount(), 0, 1, 3)
-        gb_fp.layout().addWidget(self.g_fp_libelles, gb_fp.layout().rowCount(), 0, 1, 3)
-
         self.g_fp_tables.changed.connect(self._fp_change)
 
         self.apercu_fp = ApercuParametres()
@@ -1051,17 +1043,39 @@ class ConfigTab(QWidget):
         self._minuterie_fp.setInterval(300)
         self._minuterie_fp.timeout.connect(self._rafraichir_parametres)
 
-        haut = QScrollArea()
-        haut.setWidgetResizable(True)
-        haut.setFrameShape(QFrame.NoFrame)
-        haut.setWidget(gb_fp)
-        split = QSplitter(Qt.Vertical)
-        split.setChildrenCollapsible(False)
-        split.addWidget(haut)
-        split.addWidget(self.apercu_fp)
-        split.setStretchFactor(0, 2)
-        split.setStretchFactor(1, 3)
-        return split
+        def defilant(*widgets):
+            """Les `widgets` l'un sous l'autre, dans une zone qui défile."""
+            dedans = QWidget()
+            lay = QVBoxLayout(dedans)
+            for w in widgets:
+                lay.addWidget(w)
+            lay.addStretch()
+            zone = QScrollArea()
+            zone.setWidgetResizable(True)
+            zone.setFrameShape(QFrame.NoFrame)
+            zone.setWidget(dedans)
+            return zone
+
+        ed = self.g_fp_tables
+        ed.page_table.layout().addWidget(self.apercu_fp.bloc_contenu, 1)
+        ed.pages.addTab(self.apercu_fp.bloc_matrice, "ICP par table")
+        ed.pages.addTab(defilant(gb_cols, gb_lkp, gb_icp), "Réglages communs")
+        page_lib = QWidget()
+        QVBoxLayout(page_lib).addWidget(self.g_fp_libelles)
+        ed.pages.addTab(page_lib, "Libellés des calculs")
+
+        page = QWidget()
+        v = QVBoxLayout(page)
+        tete = QHBoxLayout()
+        tete.addWidget(self.g_fp_enabled)
+        tete.addWidget(self._help("Générer les tables paramètre de champ", aide_generer))
+        tete.addWidget(self._resume("Les tables qu'un segment utilise pour choisir ce "
+                                    "qu'un visuel affiche."), 1)
+        tete.addWidget(bouton_schema(self, "parametres"))
+        v.addLayout(tete)
+        v.addWidget(ed, 1)
+        v.addWidget(self.apercu_fp)
+        return page
 
     def _fp_change(self, *_) -> None:
         """Un réglage a bougé : l'aperçu se recalcule un instant plus tard."""
@@ -1073,6 +1087,8 @@ class ConfigTab(QWidget):
         self.apercu_fp.montrer_table(it.text() if it else "")
 
     def _fp_choisir_table(self, nom) -> None:
+        # un clic dans « ICP par table » : sa table s'ouvre
+        self.g_fp_tables.pages.setCurrentWidget(self.g_fp_tables.page_table)
         liste = self.g_fp_tables.liste
         for i in range(liste.count()):
             if liste.item(i).text() == nom and liste.currentRow() != i:
@@ -1098,6 +1114,7 @@ class ConfigTab(QWidget):
         self.g_lkp_table.setText(lkp.get("table", "") or "")
         self.g_lkp_key.setText(lkp.get("keyColumn", "") or "")
         self.g_lkp_label.setText(lkp.get("labelColumn", "") or "")
+        self._fp_colonnes_libelle()
         self.g_fp_relier.setChecked(bool(fp.get("relateKpiColumn", True)))
         self.g_fp_td.setChecked(bool(fp.get("calcTables", True)))
         self.g_fp_libelles.load(fp.get("tdLabels"))
@@ -1106,6 +1123,23 @@ class ConfigTab(QWidget):
         self.g_icp_prefixe.setText(str(icp.get("prefix") or ""))
 
         self._loading = False
+
+    def _fp_colonnes_libelle(self) -> None:
+        """Ce que « L'ICP s'affiche par » propose : les colonnes de la table de
+        correspondance telles que le MODÈLE les connaît (le LOOKUPVALUE les y
+        lit), sauf la clé, qui est le nom de la mesure."""
+        table = self.g_lkp_table.text().strip() or "TD_Indicateurs"
+        cle = self.g_lkp_key.text().strip() or "mesure"
+        colonnes: dict = {}
+        if self.project and self.project.model_dir:
+            try:
+                colonnes = gm.colonnes_table(
+                    self.project.model_dir / "definition" / "tables", table)
+            except (OSError, UnicodeDecodeError):
+                colonnes = {}
+        self.g_fp_tables.set_colonnes(
+            self.g_lkp_label.text().strip() or "libelle_indicateur",
+            [c for c in colonnes if c.casefold() != cle.casefold()])
 
     def _commit_fp(self) -> None:
         self._fp_vers(self._config)
@@ -1178,6 +1212,7 @@ class ConfigTab(QWidget):
             self.apercu_fp.erreur((self.project and self.project.sans_modele)
                                   or "Aucun modèle : ouvrir un projet .pbip.")
             return
+        self._fp_colonnes_libelle()
         cfg = copy.deepcopy(self._config)
         self._fp_vers(cfg)
         avis: list = []
@@ -1234,26 +1269,6 @@ class ConfigTab(QWidget):
         b.setToolTip(texte)
         b.clicked.connect(lambda: QMessageBox.information(self, titre, texte))
         return b
-
-    def _collapsible(self, titre, inner) -> QToolButton:
-        """Bouton-flèche qui montre/cache `inner`, replié au départ. Pour les
-        aide-mémoire qu'on consulte ponctuellement sans vouloir les garder à
-        l'écran."""
-        btn = QToolButton()
-        btn.setText(titre)
-        btn.setCheckable(True)
-        btn.setAutoRaise(True)
-        btn.setArrowType(Qt.RightArrow)
-        btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        btn.setStyleSheet(f"QToolButton {{ border: none; color: {TEXT_DIM}; }}")
-        inner.setVisible(False)
-
-        def toggle(on):
-            btn.setArrowType(Qt.DownArrow if on else Qt.RightArrow)
-            inner.setVisible(on)
-
-        btn.toggled.connect(toggle)
-        return btn
 
     def _resume(self, texte) -> QLabel:
         """Une phrase, en tête d'un groupe : À QUOI il sert. Le détail de

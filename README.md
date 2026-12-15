@@ -194,7 +194,7 @@ doublon. Tout ce qui est réécrit est d'abord sauvegardé.
 Côté projet, à côté du `.pbip` : `measures_config.json` (variations,
 branches, paramètres de champ, réglages), `TD_Indicateurs.xlsx` (l'Excel des
 indicateurs), `propagation.json` (la grille des sources du formatage),
-`figer.json` (les visuels à figer),
+`<rapport>.Report\figer.json` (les visuels à figer, propre à chaque copie),
 `_backupsPBIdouille\` (les sauvegardes). La bibliothèque de variations
 (`catalogue_variations.json`) est globale, partagée entre rapports.
 
@@ -766,10 +766,11 @@ seule, ou dix), et **chacune avec ses réglages**. Elles ont leur onglet,
 **Mesures → Paramètres de champ** (elles étaient une page de ⚙ Réglages, où
 l'on ne voyait pas ce qu'elles contiendraient) :
 
-- **en haut, l'éditeur** : la liste à gauche (Ajouter, Dupliquer, Retirer),
-  les réglages de la table choisie à droite, et les réglages communs (noms
-  de colonnes, libellés) repliés dessous ;
-- **en bas, ce que les tables contiendront**, recalculé à chaque réglage
+- **à gauche, la liste** des tables (Ajouter, Dupliquer, Retirer) ;
+- **à droite, une page par sujet** : « Table choisie » (ses réglages, et son
+  contenu dessous), « ICP par table », « Réglages communs » et « Libellés des
+  calculs » ;
+- **ce que les tables contiendront** est recalculé à chaque réglage
   (génération à blanc sur une copie du config, rien n'est écrit) :
   - la **matrice ICP × tables** : quels ICP sont dans quelles tables, et
     combien de rangées chacun y a (0 = absent). Un clic sur une colonne ou
@@ -813,6 +814,7 @@ est la table « par calcul » complète.
 | `rows` | `"calcul"` | ce qu'affiche chaque rangée : le **calcul** (Réel, 7d avg, PY…) ou le **ICP** (`"kpi"` — rangées alors triées par ICP) |
 | `baseRow` | `"calcul"` | (`rows` = calcul) la rangée de **base** affiche `baseLabel`, ou l'ICP (`"kpi"`) : un segment unique où l'on choisit l'ICP *et* ses calculs |
 | `kpiLabel` | `true` | là où l'ICP s'affiche : son **libellé** (`LOOKUPVALUE` sur `kpiLabelLookup`) plutôt que le nom de sa mesure |
+| `labelColumn` | `""` | une autre colonne de la table de correspondance pour le libellé de **cette** table (un nom court…) ; vide = `kpiLabelLookup.labelColumn`. Case vide = nom de la mesure (`COALESCE`) ; colonne absente du modèle = libellé commun, avec un avertissement |
 | `includeBase` | `true` | garder la rangée de la mesure de base (hors branche — la base d'une branche, « YTD », est un calcul de la branche et reste) |
 | `includeTargets` | `true` | garder les rangées des cibles |
 | `excludeKpis` | `[]` | ICP écartés (noms de mesure) |
@@ -827,8 +829,8 @@ l'écran ce sont des cases cochées = gardé. Une exclusion qui ne correspond pl
 Toutes les tables gardent les **six mêmes colonnes** (affichage, Fields, Ordre,
 `kpiColumn`, `calcColumn`, `branchColumn`) et le **même rang de tri** pour une
 même mesure : une table filtrée est un sous-ensemble exact de la complète. Les
-réglages communs (noms de colonnes, libellés, table de correspondance) sont
-repliés sous « Réglages communs » dans la même page.
+réglages communs (noms de colonnes, libellés, table de correspondance) ont leur
+page, « Réglages communs », à côté de « Table choisie ».
 
 Ce que le générateur fait d'une table :
 
@@ -1527,6 +1529,29 @@ seulement** de l'onglet Rapport, mêmes branches cochées, portée, aperçu et
 confirmation que **Propager** ; sans branche cochée, rien n'est lancé. Test :
 `tests/test_propagation_branches.py`.
 
+#### La face maîtresse
+
+`maitre` (`process_visual`, `propagate`, `propagate_regles`,
+`propagate_branches`) : la face qui irrigue les autres, `""` pour le Réel (le
+défaut), sinon une branche. Tout ce que le code appelle « Réel du template »
+devient cette face : ses entrées sont les sources, celles des autres faces qui
+lui correspondent sont ses copies, régénérées, et une source sur la face
+maîtresse va vers `["", maitre] + branches`. Une entrée d'une autre face sans
+équivalent sur la face maîtresse reste dans sa face, comme avant.
+
+Un visuel dont les puits montrent une autre face que `maitre`
+(`_mesures_affichees`) garde le Réel pour maître : un graphique qui trace la
+ligne Réel et la ligne YTD verrait sinon sa ligne Réel prendre le style de la
+ligne YTD. Ces visuels vont dans `replis`, et le journal les compte. Pour
+ramener une branche à son Réel, `swap_kpi_branch` cherche aussi au paramètre
+de champ la Branche de la mesure de base (« Réel ») : c'est ce qui donne
+`Weight cible` pour `Weight cible YTD`, que le nom seul ne donne pas.
+
+Onglet Rapport : liste **Face maîtresse** (Réel, puis les branches du config),
+remise au Réel à chaque projet ouvert. Avec une face maîtresse, **Vers les
+branches seulement** part sans branche cochée. Test :
+`tests/test_face_maitresse.py`.
+
 #### Ce qui rend le découpage sûr
 
 `process_visual` travaille par **cases** : chaque passe — une par source —
@@ -1739,10 +1764,27 @@ enregistrées). `defiger` remet le tout.
   un signet qui cite le visuel.
 
 Dans l'onglet Rapport, cocher des pages ou des visuels. Sans case cochée, rien ne part.
-Les cases sont la **carte** : `figer.json`, à côté des `.pbip`, partagé par les versions
-d'un rapport. Le visuel l'emporte sur sa page, et une page cochée couvre les visuels à
+Les cases sont la **carte** : `figer.json`, dans le dossier `.Report`, propre à chaque copie
+d'un rapport. Sans ce fichier, la carte est l'état du rapport (`carte_de_l_etat` : ce qui est
+figé est coché). L'ancien fichier partagé, à côté des `.pbip`, n'est plus lu. Le visuel l'emporte sur sa page, et une page cochée couvre les visuels à
 venir. Un clic droit agit sur des lignes sans changer la carte. Un `figer.json` illisible
 n'est jamais écrasé.
+
+**Mettre en paramètre** (`parametrer`, `parametrer_visuel`) fait l'inverse pour un
+visuel monté sur des mesures, sans paramètre ni annotation. `parametres_du_modele` lit
+les tables paramètre (colonne de champs `[Value1]`, rangées avec leur ordre et leurs
+colonnes Indicateur, Calcul, Branche, noms du config). Dans le puits qui porte des
+mesures d'une table, la première table qui convient remplace ces mesures par
+`fieldParameters` (même position, ordre de la table) et ajoute deux filtres de base,
+Indicateur et Calcul. Jamais la Branche : un segment sur `TD_Calculs_Branches` la
+choisit. Une table convient si ses rangées de la même branche, sous ces deux filtres,
+sont exactement les mesures du visuel. Refusés : des branches mêlées, un filtre qui
+amènerait d'autres mesures, plusieurs puits, un filtre déjà posé sur la table. Rien à
+faire : un visuel figé (`defiger` s'en charge), un visuel qui a déjà un paramètre.
+`inventaire(report_dir, parametres)` les montre dans l'état `mesures`. Le bouton agit sur
+les lignes surlignées, pas sur les cases, et le journal prévient quand la carte
+referait figer le visuel. Même sauvegarde que figer. Test :
+`tests/test_mettre_en_parametre.py`.
 
 ## 8. unused_measures.py (ménage)
 
@@ -2190,7 +2232,7 @@ Excel, trop peu pour montrer des connecteurs variés et des requêtes en chaîne
                      docs\, README.md
   PowerBI\           les projets : *.pbip (+ .Report / .SemanticModel),
                      TD_Indicateurs.xlsx, measures_config.json,
-                     propagation.json, figer.json, catalogue_variations.json,
+                     propagation.json, catalogue_variations.json,
                      _backupsPBIdouille\
   Autres outils\     recettes SVG, scripts autonomes : hors de l'app
   Archives\          anciens paquets
@@ -2239,7 +2281,7 @@ relit tout :
 | `measures_config.json` | onglet Mesures |
 | `TD_Indicateurs.xlsx`, **colonnes comprises** | onglet Mesures (le cache d'en-têtes est invalidé) |
 | grille des sources (`propagation.json`) | onglet Rapport |
-| visuels à figer (`figer.json`) | onglet Rapport |
+| visuels à figer (`figer.json`, dans le `.Report`) | onglet Rapport |
 | pages et visuels | Wireframe (reste sur la page courante) |
 | mesures inutilisées | ChopChop (différé : à la prochaine visite de l'onglet) |
 

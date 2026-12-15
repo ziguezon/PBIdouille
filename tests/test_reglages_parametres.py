@@ -151,7 +151,7 @@ check("base = KPI pour la table mixte",
       ed.cmb_base.currentData() == "kpi" and ed.cmb_base.isEnabled())
 choisir("P_Indicateurs_parCalcul")
 check("table par calcul : la case libellé est grisée (rien n'affiche le KPI)",
-      not ed.chk_libelle.isEnabled())
+      not ed.cmb_libelle.isEnabled())
 
 print("4. ajouter, dupliquer, retirer, renommer, filtrer")
 reponses = iter(["P_seul_YTD", "P_Indicateurs_parKPI_copie"])
@@ -173,7 +173,7 @@ def gestes():
           ed.ed_nom.text() == "P_Indicateurs_parKPI_copie"
           and ed.cmb_rows.currentData() == "kpi")
     cocher(ed.cmb_kpis, bases[0], False)
-    ed.chk_libelle.setChecked(False)
+    ed.cmb_libelle.setCurrentIndex(ed.cmb_libelle.findData(None))
     choisir("P_Indicateurs_parCalcul_2")
     ed._retirer()
     choisir("P_Indicateurs_parCalcul")

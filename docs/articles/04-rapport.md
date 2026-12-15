@@ -80,6 +80,27 @@ réglage changé sur le Réel met sa face YTD à jour au passage suivant. Un ré
 La **portée**, l'**aperçu**, la confirmation et la sauvegarde sont ceux de **Propager**.
 Sans branche cochée, rien n'est lancé.
 
+### Partir d'une branche : la face maîtresse
+
+Par défaut, le formatage part du **Réel** et descend sur les branches. Un rapport monté
+sur les mesures YTD, puis mis en paramètre de champ (voir **Mettre en paramètre**, plus
+bas), porte au contraire son formatage sur ses mesures YTD.
+
+La liste **Face maîtresse** choisit la face qui irrigue les autres :
+
+| Face maîtresse | Ce qui est recopié |
+|---|---|
+| **Réel** (par défaut) | Le formatage du Réel, sur les branches cochées. |
+| **YTD** | Le formatage de YTD, sur le Réel et les autres branches cochées. |
+
+Le choix vaut pour **Propager** et **Vers les branches seulement**. Avec une face
+maîtresse, **Vers les branches seulement** part même sans branche cochée.
+
+Seuls les visuels qui ne montrent **que** cette face la suivent. Un graphique qui trace
+la ligne Réel et la ligne YTD garde le Réel pour maître : y recopier YTD restylerait la
+ligne Réel. Le journal compte ces visuels. Un réglage qui n'existe que sur une autre
+face y reste. Un autre rapport ouvert repart du Réel.
+
 ### Ce que la propagation fait
 
 - Elle aligne chaque case de la grille sur sa source. Ce que la source porte est
@@ -222,8 +243,16 @@ Les visuels non cochés gardent leur paramètre. Le formatage par mesure reste e
 
 ### Les cases sont gardées
 
-Cocher une seule fois suffit. Les cases s'enregistrent toutes seules dans `figer.json`, à
-côté du `.pbip`. Les versions du rapport dans ce dossier partagent ce fichier.
+Cocher une seule fois suffit. Les cases s'enregistrent toutes seules dans `figer.json`,
+dans le dossier `.Report`. Chaque copie du rapport a donc **ses** cases, même quand
+plusieurs copies sont dans le même dossier :
+
+- copier le dossier `.Report` emporte ses cases ;
+- un rapport qui n'a pas encore ce fichier part de son état : ses visuels déjà figés sont
+  cochés, les autres non.
+
+Les versions précédentes gardaient un seul `figer.json` à côté du `.pbip`. Il n'est plus lu,
+et le journal le signale. Il peut être supprimé.
 
 | Cases | Ce qui sera figé |
 |---|---|
@@ -251,6 +280,50 @@ Les cases ne changent pas : **Figer les mesures** refige les mêmes visuels ensu
 | Un signet cite ce visuel | Le signet est à mettre à jour dans Desktop. |
 
 Un paramètre qui choisit des **colonnes**, comme un axe de dates, n'est jamais figé.
+
+### Mettre en paramètre un visuel monté sur des mesures
+
+**Revenir au paramètre** ne sert qu'aux visuels figés par PBIdouille. Un visuel monté
+directement sur des mesures, des cartes YTD par exemple, n'a pas de paramètre à
+retrouver. **Mettre en paramètre** lui en donne un :
+
+- ses mesures qui sont dans une table paramètre laissent la place à ce paramètre, à la
+  même position et dans l'ordre du paramètre ;
+- le visuel est filtré sur leurs **Indicateur** et **Calcul**, mais **pas** sur leur
+  **Branche** : c'est le segment qui la choisira ;
+- les mesures hors paramètre restent à côté, et le formatage reste sur les mesures
+  montrées.
+
+La liste les montre avec l'état `mesures`. Le bouton agit sur les lignes **surlignées**
+(un clic sur un visuel ou une page), pas sur les cases : les cases disent ce que
+**Figer les mesures** fige, et figer un visuel mis en paramètre lui retirerait sa
+bascule. Le clic droit propose aussi **Mettre en paramètre**.
+
+Pour faire basculer des cartes YTD vers le Réel :
+
+1. Dans **Rapport**, surligner les cartes (ou leur page) dans la liste de **Figer les
+   mesures des visuels**.
+2. Laisser **Aperçu (dry-run)** coché, cliquer **Mettre en paramètre** et lire le
+   journal : il nomme le paramètre, les filtres ajoutés et les branches au choix.
+3. Décocher **Aperçu (dry-run)**, cliquer **Mettre en paramètre** et confirmer.
+4. Dans la section de propagation, choisir **YTD** comme **Face maîtresse**, borner la
+   **portée** à la page des cartes, puis cliquer **Vers les branches seulement** (ou
+   **Propager**). Le formatage des mesures YTD descend sur le Réel.
+5. Fermer Desktop **sans enregistrer**, puis rouvrir le `.pbip`.
+6. Poser un segment à **sélection unique** sur `TD_Calculs_Branches[Libellé]` (voir
+   [3.4 Paramètres de champ](03-4-parametres-de-champ.md)). Sans choix, le visuel montre
+   toutes les branches à la fois.
+
+| Le journal dit | Pourquoi |
+|---|---|
+| Ses mesures sont de branches différentes | Un paramètre filtré ne montre qu'une branche à la fois. |
+| Le paramètre montrerait aussi… | Filtré sur ces Indicateur et Calcul, il donnerait des mesures en plus (`Weight YTD` et `Steps YTD PY` amènent aussi `Weight YTD PY`). |
+| Plusieurs puits portent des mesures d'un paramètre | Un graphique combiné, par exemple : à faire à la main. |
+| Coché dans « Figer les mesures » | **Figer les mesures** le remettrait sur ses mesures : décocher sa case. |
+| Pas d'autre branche pour ces mesures | Le paramètre est posé, mais il n'y a rien à faire basculer. |
+
+Les tables paramètre essayées sont celles du config, la principale d'abord. La première
+qui porte exactement les mesures du visuel est retenue.
 
 ---
 

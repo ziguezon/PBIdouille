@@ -1,12 +1,17 @@
 # -*- coding: utf-8 -*-
-"""Mesures → Paramètres de champ, moitié du bas : ce que les tables
-contiendront, avant de générer.
+"""Mesures → Paramètres de champ : ce que les tables contiendront, avant de
+générer.
 
 - la MATRICE dit quels KPI sont dans quelles tables (et combien de rangées
   chacun y a) ;
 - le CONTENU montre la table choisie rangée par rangée, telle que Power BI
   la listera : ce qu'affiche la rangée (le calcul, le KPI ou son libellé),
   la mesure derrière, et les valeurs des colonnes KPI, Calcul et Branche.
+
+Les deux ne se lisent pas ensemble : côte à côte, aucune n'avait la largeur
+qu'il lui faut. Le CONTENU vient sous les réglages de la table, la MATRICE a sa
+page (tab_config._build_parametres_tab les place) ; ce widget-ci, sous les
+pages, garde le résumé et les avis, toujours visibles.
 
 Tout vient du générateur en aperçu (stats["parametres"]) sur le config en
 mémoire et les réglages en cours : on voit ce que « Générer » écrira.
@@ -22,7 +27,6 @@ from qtpy.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
-    QSplitter,
     QTableWidget,
     QTableWidgetItem,
     QTreeWidget,
@@ -61,25 +65,21 @@ class ApercuParametres(QWidget):
         self.lbl_resume.setStyleSheet(f"color:{TEXT_DIM};")
         v.addWidget(self.lbl_resume)
 
-        split = QSplitter(Qt.Horizontal)
-        split.setChildrenCollapsible(False)
-
-        gb_m = QGroupBox("Quels ICP dans quelles tables")
-        mv = QVBoxLayout(gb_m)
+        self.bloc_matrice = QWidget()
+        mv = QVBoxLayout(self.bloc_matrice)
         self.matrice = QTableWidget()
         self.matrice.setEditTriggers(QTableWidget.NoEditTriggers)
         self.matrice.setSelectionMode(QTableWidget.SingleSelection)
         self.matrice.verticalHeader().setDefaultSectionSize(22)
         self.matrice.setToolTip("Le nombre de rangées de chaque ICP dans chaque table.\n"
-                                "Cliquer sur une colonne ou une case : la table s'ouvre à droite.")
+                                "Cliquer sur une colonne ou une case : la table s'ouvre.")
         self.matrice.cellClicked.connect(self._on_case)
         self.matrice.horizontalHeader().sectionClicked.connect(
             lambda c: self._demander(c, None))
         mv.addWidget(self.matrice)
-        split.addWidget(gb_m)
 
-        gb_c = QGroupBox("Contenu de la table")
-        cv = QVBoxLayout(gb_c)
+        self.bloc_contenu = QGroupBox("Contenu de la table")
+        cv = QVBoxLayout(self.bloc_contenu)
         haut = QHBoxLayout()
         self.lbl_table = QLabel("")
         self.lbl_table.setTextFormat(Qt.RichText)
@@ -102,11 +102,6 @@ class ApercuParametres(QWidget):
         self.contenu.itemExpanded.connect(
             lambda it: self._replies.discard((self._courante, it.data(0, Qt.UserRole))))
         cv.addWidget(self.contenu, 1)
-        split.addWidget(gb_c)
-        split.setStretchFactor(0, 2)
-        split.setStretchFactor(1, 3)
-        v.addWidget(split, 1)
-
         self.lbl_avis = QLabel("")
         self.lbl_avis.setWordWrap(True)
         self.lbl_avis.setStyleSheet(f"color:{YELLOW};")

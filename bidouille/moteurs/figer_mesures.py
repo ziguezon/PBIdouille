@@ -25,6 +25,12 @@ les deux reste, et les champs ajoutés à la main aussi.
 
 Un paramètre qui choisit des COLONNES (un axe de dates, par exemple) n'est pas
 touché : seuls les paramètres de mesures sont figés.
+
+METTRE EN PARAMÈTRE fait l'inverse pour un visuel monté directement sur des
+mesures, sans paramètre ni note de retour : ses mesures connues d'une table
+paramètre y laissent la place à ce paramètre, filtré sur leurs Indicateur et
+Calcul, mais PAS sur leur Branche. Un segment sur la branche (TD_Calculs_Branches)
+fait alors basculer le visuel, YTD <-> Réel par exemple.
 """
 
 from __future__ import annotations
@@ -32,6 +38,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+import secrets
 from pathlib import Path
 
 import backup_restore as br
@@ -40,6 +47,8 @@ import propagate_cf as pc
 
 ANNOTATION = "PBIdouille.figer"
 PARAMETRE, FIGE, MIXTE = "parametre", "fige", "mixte"
+MESURES = "mesures"            # des mesures qu'un paramètre pourrait porter
+COLONNES = ("Indicateur", "Calcul", "Branche")   # fieldParameter.kpiColumn…
 
 
 # ---- lecture d'un visuel -----------------------------------------------------
@@ -101,9 +110,10 @@ def _ecrire_annotation(data, valeur) -> None:
         data.pop("annotations", None)
 
 
-def inventaire(report_dir) -> list:
+def inventaire(report_dir, parametres=None) -> list:
     """Les visuels concernés, page par page : ceux qui portent un paramètre de
-    mesures, et ceux qui sont figés.
+    mesures, ceux qui sont figés et, avec `parametres` (cf.
+    parametres_du_modele), ceux qui pourraient être mis en paramètre.
     [{cle, page, nom, etat, tables, mesures}]"""
     out = []
     for vj in pc.visuels_de_la_portee(report_dir, None):
@@ -120,6 +130,18 @@ def inventaire(report_dir) -> list:
         memo = _lire_annotation(data)
         figees = [_table_parametre(s["parametre"])
                   for segs in (memo or {}).get("roles", {}).values() for s in segs]
+        if not tables and not figees and parametres:
+            try:
+                bilan = parametrer_visuel(copy.deepcopy(data), parametres)
+            except Refus:
+                bilan = {}
+            if bilan:
+                page = vj.parents[2].name
+                out.append({"cle": pc.cle_visuel(vj), "page": page,
+                            "nom": pc._nom_visuel(report_dir, page, vj.parent.name),
+                            "etat": MESURES, "tables": [bilan["table"]],
+                            "mesures": bilan["mesures"]})
+            continue
         if not tables and not figees:
             continue
         if figees:
@@ -137,9 +159,15 @@ def inventaire(report_dir) -> list:
 
 # ---- la CARTE : ce qu'on veut figer ---------------------------------------------
 #
-# figer.json, à côté des .pbip, partagé par les versions d'un même rapport
-# (comme propagation.json, mais à part : la grille des sources réécrit le sien
-# en entier).
+# figer.json, DANS le dossier .Report : chaque copie d'un rapport a la sienne.
+# À côté des .pbip, les copies d'un même dossier la partageaient, et une case
+# cochée pour l'une figeait aussi l'autre. Dans le .Report, elle suit le dossier
+# quand on le copie.
+#
+# Un rapport sans carte (une copie faite par « Enregistrer sous », un fichier
+# perdu) part de son ÉTAT : ce qui y est figé est coché, le reste non. Relancer
+# ne change alors rien. L'ancien fichier partagé n'est plus lu : on ne sait pas
+# de quelle copie venaient ses cases.
 #
 #   {"version": 1,
 #    "pages":   {"<page>":          {"nom": "Sommaire", "figer": true}},
@@ -156,16 +184,30 @@ class CarteIllisible(Exception):
 
 
 def carte_path(report_dir) -> Path:
-    return Path(report_dir).parent / CARTE_FICHIER
+    return Path(report_dir) / CARTE_FICHIER
+
+
+def ancienne_carte(report_dir) -> Path | None:
+    """Le figer.json partagé d'avant, à côté du .pbip, tant que ce rapport n'a
+    pas encore sa propre carte."""
+    vieux = Path(report_dir).parent / CARTE_FICHIER
+    return vieux if vieux.exists() and not carte_path(report_dir).exists() else None
+
+
+def carte_de_l_etat(inventaire_du_rapport) -> dict:
+    """La carte d'un rapport qui n'en a pas : les visuels figés, un par un."""
+    return {"version": 1, "pages": {}, "visuels": {
+        x["cle"]: {"nom": x["nom"], "figer": True}
+        for x in inventaire_du_rapport if x["etat"] in (FIGE, MIXTE)}}
 
 
 def lire_carte(report_dir) -> dict:
-    """La carte du dossier ; vide si le fichier n'existe pas. Lève
+    """La carte de CE rapport ; sans fichier, celle de son état. Lève
     CarteIllisible s'il est abîmé."""
     vide = {"version": 1, "pages": {}, "visuels": {}}
     chemin = carte_path(report_dir)
     if not chemin.exists():
-        return vide
+        return carte_de_l_etat(inventaire(report_dir))
     try:
         d = json.loads(chemin.read_text(encoding="utf-8-sig"))
         blocs = {k: d.get(k, {}) for k in ("pages", "visuels")}
@@ -217,7 +259,7 @@ COLONNE_SOURCE = re.compile(
     r"^\tcolumn\s+(?:'((?:[^']|'')+)'|([^\s=]+)).*?(?=^\tcolumn|^\tpartition|\Z)",
     re.M | re.S)
 RANGEE = re.compile(
-    r"NAMEOF\((?P<ref>.*?)\)\s*,\s*\d+(?P<reste>(?:\s*,\s*\"(?:[^\"]|\"\")*\")*)\s*\)")
+    r"NAMEOF\((?P<ref>.*?)\)\s*,\s*(?P<ordre>\d+)(?P<reste>(?:\s*,\s*\"(?:[^\"]|\"\")*\")*)\s*\)")
 CHAINE = re.compile(r'"((?:[^"]|"")*)"')
 
 
@@ -462,6 +504,251 @@ def defiger_visuel(data) -> dict:
     _ecrire_annotation(data, None)
     return {"tables": list(dict.fromkeys(tables)), "ajoutes": ajoutes,
             "absentes": absentes}
+
+
+# ---- mettre en paramètre (un visuel monté sur des mesures) ---------------------
+
+def parametres_du_modele(model_dir, tables=None, colonnes=None) -> list:
+    """Les tables paramètre qu'on sait lire, dans l'ordre de `tables` (None :
+    toutes celles du modèle). [{table, champ, rangees: [(mesure, ordre,
+    {colonne: valeur})], colonnes}]. `colonnes` : (Indicateur, Calcul,
+    Branche) telles que le config les nomme."""
+    colonnes = tuple(colonnes or COLONNES)
+    if tables is None:
+        tables = []
+        for f in sorted((Path(model_dir) / "definition" / "tables").glob("*.tmdl")):
+            texte = f.read_text(encoding="utf-8-sig")
+            if "NAMEOF(" in texte and "ParameterMetadata" in texte:
+                tables.append(gm._first_group(gm.TABLE_NAME_RE.search(texte)) or f.stem)
+    out = []
+    for table in dict.fromkeys(tables):
+        texte = _table_tmdl(model_dir, table)
+        if texte is None:
+            continue
+        noms = {}
+        for m in COLONNE_SOURCE.finditer(texte):
+            src = re.search(r"sourceColumn:\s*\[Value(\d+)\]", m.group(0))
+            if src:
+                noms[int(src.group(1))] = (m.group(1) or "").replace("''", "'") or m.group(2)
+        if 1 not in noms or not all(c in noms.values() for c in colonnes):
+            continue
+        rangees = []
+        for m in RANGEE.finditer(texte):
+            ref = m.group("ref")
+            valeurs = [v.replace('""', '"') for v in CHAINE.findall(m.group("reste"))]
+            rangees.append((ref[ref.find("[") + 1:ref.rfind("]")].replace("]]", "]"),
+                            int(m.group("ordre")),
+                            {noms[4 + i]: v for i, v in enumerate(valeurs) if 4 + i in noms}))
+        if rangees:
+            nom = gm._first_group(gm.TABLE_NAME_RE.search(texte)) or table
+            out.append({"table": nom, "champ": noms[1], "rangees": rangees,
+                        "colonnes": colonnes})
+    return out
+
+
+def _litteral(v) -> dict:
+    return {"Literal": {"Value": "'" + str(v).replace("'", "''") + "'"}}
+
+
+def _filtre_dans(table, colonne, valeurs, ordinal=None) -> dict:
+    """Un filtre de base « colonne est dans valeurs », comme Desktop l'écrit."""
+    alias = (table[:1] or "t").lower()
+    f = {"name": secrets.token_hex(10),
+         "field": {"Column": {"Expression": {"SourceRef": {"Entity": table}},
+                              "Property": colonne}},
+         "type": "Categorical",
+         "filter": {"Version": 2,
+                    "From": [{"Name": alias, "Entity": table, "Type": 0}],
+                    "Where": [{"Condition": {"In": {
+                        "Expressions": [{"Column": {
+                            "Expression": {"SourceRef": {"Source": alias}},
+                            "Property": colonne}}],
+                        "Values": [[_litteral(v)] for v in valeurs]}}}]},
+         "howCreated": "User"}
+    if ordinal is not None:
+        f = {"name": f["name"], "ordinal": ordinal,
+             **{k: v for k, v in f.items() if k != "name"}}
+    return f
+
+
+def _essai(mesures, prm):
+    """(mesures retenues dans l'ordre du paramètre, Indicateurs, Calculs,
+    branche, autres branches), ou une raison (str) si `prm` ne peut pas les
+    porter seul."""
+    kc, cc, bc = prm["colonnes"]
+    rang = {m: (o, v) for m, o, v in prm["rangees"]}
+    noms = [n for n in mesures if n in rang]
+    if not noms:
+        return None
+    if any(not all(c in rang[n][1] for c in (kc, cc, bc)) for n in noms):
+        return f"{prm['table']} n'a pas de colonnes {kc}, {cc} et {bc} lisibles."
+    if len(set(noms)) != len(noms):
+        return "une mesure y est deux fois."
+    branches = list(dict.fromkeys(rang[n][1][bc] for n in noms))
+    if len(branches) > 1:
+        return ("ses mesures sont de branches différentes (" + ", ".join(branches)
+                + ") : un paramètre filtré n'en montre qu'une à la fois.")
+    kpis = list(dict.fromkeys(rang[n][1][kc] for n in noms))
+    calculs = list(dict.fromkeys(rang[n][1][cc] for n in noms))
+    montrees = {m for m, _o, v in prm["rangees"]
+                if v.get(kc) in kpis and v.get(cc) in calculs and v.get(bc) == branches[0]}
+    if montrees != set(noms):
+        trop = sorted(montrees - set(noms))
+        return (f"filtré sur ces {kc} et {cc}, {prm['table']} montrerait aussi : "
+                + ", ".join(trop) + ".")
+    autres = list(dict.fromkeys(
+        r[2][bc] for r in prm["rangees"]
+        if r[2].get(kc) in kpis and r[2].get(cc) in calculs and r[2].get(bc) != branches[0]))
+    return (sorted(noms, key=lambda n: rang[n][0]), kpis, calculs, branches[0], autres)
+
+
+def parametrer_visuel(data, parametres) -> dict:
+    """Met en paramètre `data` (modifié sur place) : ses mesures connues d'une
+    table de `parametres` (cf. parametres_du_modele, la première qui convient)
+    laissent la place à ce paramètre, filtré sur leurs Indicateur et Calcul.
+    Rend {table, role, mesures, gardees, filtres, branche, autres} ; {} s'il
+    n'y a rien à faire. Lève Refus, sans rien modifier.
+
+    Rien à faire : un visuel figé (« Revenir au paramètre » s'en charge), un
+    visuel qui porte déjà un paramètre, un visuel sans mesure d'un paramètre."""
+    if _lire_annotation(data) or any(
+            a.get("name") == ANNOTATION for a in data.get("annotations") or ()):
+        return {}
+    roles = _roles(data)
+    if any(role.get("fieldParameters") for role in roles.values()):
+        return {}
+    trouves, raisons = [], []
+    for nom, role in roles.items():
+        mesures = [_nom_mesure(p) for p in role.get("projections") or ()
+                   if "Measure" in (p.get("field") or {})]
+        for prm in parametres:
+            essai = _essai(mesures, prm)
+            if essai is None:
+                continue
+            if isinstance(essai, str):
+                raisons.append(essai)
+                continue
+            trouves.append((nom, role, prm, essai))
+            break
+    if not trouves:
+        if raisons:
+            raise Refus(raisons[0])
+        return {}
+    if len(trouves) > 1:
+        raise Refus("plusieurs puits portent des mesures d'un paramètre ("
+                    + ", ".join(x[0] for x in trouves) + ") : les mettre en "
+                    "paramètre à la main.")
+    nom, role, prm, (noms, kpis, calculs, branche, autres) = trouves[0]
+    table = prm["table"]
+    kc, cc, _bc = prm["colonnes"]
+    bloc = data.get("filterConfig") or {}
+    if any(_entite(f.get("field")) == table for f in bloc.get("filters") or ()):
+        raise Refus(f"il a déjà un filtre sur {table} : le mettre en paramètre "
+                    "à la main.")
+
+    projections = list(role.get("projections") or [])
+    a_porter = [p for p in projections if _nom_mesure(p) in noms
+                and "Measure" in (p.get("field") or {})]
+    # le paramètre prend la place de la première d'entre elles
+    rang = next(i for i, p in enumerate(projections) if p in a_porter)
+    reste = [p for p in projections if p not in a_porter]
+    par_nom = {_nom_mesure(p): p for p in a_porter}
+    role["projections"] = reste[:rang] + [par_nom[n] for n in noms] + reste[rang:]
+    role["fieldParameters"] = [{
+        "parameterExpr": {"Column": {"Expression": {"SourceRef": {"Entity": table}},
+                                     "Property": prm["champ"]}},
+        "index": rang, "length": len(noms)}]
+
+    filtres = list(bloc.get("filters") or [])
+    ordinaux = [f["ordinal"] for f in filtres if isinstance(f.get("ordinal"), int)]
+    suivant = (max(ordinaux) + 1) if ordinaux else None
+    nouveaux = []
+    for colonne, valeurs in ((kc, kpis), (cc, calculs)):
+        nouveaux.append(_filtre_dans(table, colonne, valeurs, suivant))
+        if suivant is not None:
+            suivant += 1
+    bloc["filters"] = filtres + nouveaux
+    data["filterConfig"] = bloc
+    return {"table": table, "role": nom, "mesures": noms,
+            "gardees": [_nom_mesure(p) for p in reste if _nom_mesure(p)],
+            "filtres": {kc: kpis, cc: calculs}, "branche": branche,
+            "autres": autres}
+
+
+def _table_td(model_dir, genre):
+    """Le nom de la table TD de ce genre (« branches »), d'après l'annotation
+    que la génération lui pose ; None si le modèle n'en a pas."""
+    for f in sorted((Path(model_dir) / "definition" / "tables").glob("*.tmdl")):
+        texte = f.read_text(encoding="utf-8-sig")
+        m = gm.ANNOT_TD_RE.search(texte)
+        if m and m.group(1) == genre:
+            return gm._first_group(gm.TABLE_NAME_RE.search(texte)) or f.stem
+    return None
+
+
+def parametrer(report_dir, model_dir=None, *, portee=None, tables=None,
+               colonnes=None, dry_run=False, log=print) -> dict:
+    """Met en paramètre de champ les visuels de la portée montés directement
+    sur des mesures. `tables` : les tables paramètre à essayer, dans l'ordre
+    (None : toutes celles du modèle) ; `colonnes` : (Indicateur, Calcul,
+    Branche) telles que le config les nomme."""
+    if not model_dir:
+        raise SystemExit("Mettre en paramètre demande le modèle du rapport : "
+                         "aucun modèle local n'est référencé.")
+    parametres = parametres_du_modele(model_dir, tables, colonnes)
+    if not parametres:
+        raise SystemExit("Aucune table paramètre lisible dans le modèle"
+                         + (" (essayé : " + ", ".join(tables) + ")" if tables else "")
+                         + ". Générer les mesures avec les tables paramètre.")
+    report_dir = Path(report_dir)
+    du_rapport = _filtres_de(report_dir / "definition" / "report.json")
+    try:
+        carte = lire_carte(report_dir)
+    except CarteIllisible:
+        carte = None
+    tables_vues: list = []
+
+    def action(data, vj, nom):
+        bilan = parametrer_visuel(data, parametres)
+        if not bilan:
+            return False
+        t, (kc, cc) = bilan["table"], list(bilan["filtres"])
+        tables_vues.append(t)
+        log(f"{nom} : {t} à la place de {len(bilan['mesures'])} mesure(s)")
+        for m in bilan["mesures"]:
+            log("  ~ " + m)
+        log(f"  + filtre {kc} = " + ", ".join(bilan["filtres"][kc]))
+        log(f"  + filtre {cc} = " + ", ".join(bilan["filtres"][cc]))
+        if bilan["autres"]:
+            log(f"  branche montrée : {bilan['branche']} ; au choix aussi : "
+                + ", ".join(bilan["autres"]))
+        else:
+            log(f"  ⚠ {t} n'a pas d'autre branche pour ces mesures : rien à "
+                "faire basculer.")
+        if bilan["gardees"]:
+            log("  = gardées à côté du paramètre : " + ", ".join(bilan["gardees"]))
+        # un filtre de page ou de rapport sur la table peut cacher ces mesures
+        filtres = du_rapport + _filtres_de(vj.parents[2] / "page.json")
+        if any(_entite(f.get("field")) == t for f in filtres):
+            attendues = _attendues(model_dir, t, filtres + data["filterConfig"]["filters"])
+            if attendues is None or not set(bilan["mesures"]) <= attendues:
+                log(f"  ⚠ un filtre de page ou de rapport sur {t} peut cacher ces "
+                    "mesures : à vérifier.")
+        if carte is not None and dans_carte(carte, pc.cle_visuel(vj)):
+            log("  ⚠ coché dans « Figer les mesures » : figer le remettrait sur "
+                "ses mesures. Le décocher pour garder la bascule.")
+        return True
+
+    bilan = _traiter(report_dir, portee, dry_run, log, "Mis en paramètre", action)
+    if tables_vues:
+        td = _table_td(model_dir, "branches")
+        _kc, _cc, bc = parametres[0]["colonnes"]
+        log("Pour basculer : un segment à sélection unique sur "
+            + (f"{td}[Libellé]" if td else
+               f"la colonne {bc} de " + " et ".join(dict.fromkeys(tables_vues))
+               + " (générer TD_Calculs_Branches pour un seul segment commun)")
+            + ". Sans choix, le visuel montre toutes les branches à la fois.")
+    return bilan
 
 
 # ---- le rapport ------------------------------------------------------------------

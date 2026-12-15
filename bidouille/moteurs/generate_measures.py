@@ -407,6 +407,27 @@ def colonne_existe(tables_dir, table, colonne) -> bool:
     return False
 
 
+def colonnes_table(tables_dir, table) -> dict:
+    """{colonne: dataType} de la table `table` du modèle, dans l'ordre du
+    fichier ; vide si elle n'y est pas."""
+    for fichier in sorted(Path(tables_dir).glob("*.tmdl")):
+        texte = fichier.read_text(encoding="utf-8-sig")
+        nom = _first_group(TABLE_NAME_RE.search(texte)) or fichier.stem
+        if nom.casefold() != str(table).casefold():
+            continue
+        out, courante = {}, None
+        for ligne in texte.splitlines():
+            c = _first_group(COLUMN_NAME_RE.match(ligne))
+            if c:
+                courante, out[c] = c, ""
+            elif re.match(r"^\t\S", ligne):
+                courante = None              # un autre membre de la table
+            elif courante and ligne.startswith("\t\tdataType:"):
+                out[courante] = ligne.split(":", 1)[1].strip()
+        return out
+    return {}
+
+
 def dax_icp_choisi(colonnes, membres, libelles=None) -> tuple:
     """(DAX, doublons) de la mesure qui renvoie, pour l'ICP choisi, SA mesure.
 
@@ -414,8 +435,8 @@ def dax_icp_choisi(colonnes, membres, libelles=None) -> tuple:
     première filtrée sur un seul ICP l'emporte (SELECTEDVALUE en cascade), ce
     qui couvre un segment posé sur l'un OU l'autre des paramètres de champ.
     `membres` : [(ICP, mesure, format)]. Chaque ICP se reconnaît à son nom, et
-    à son libellé (`libelles`, ICP -> libellé) quand le segment montre les
-    libellés. `doublons` : [(ICP, mesure)] écartées, l'ICP ayant déjà la sienne
+    à ses libellés (`libelles`, ICP -> libellé ou liste de libellés) quand le
+    segment les montre. `doublons` : [(ICP, mesure)] écartées, l'ICP ayant déjà la sienne
     (deux cibles d'un même ICP, par exemple)."""
     libelles = libelles or {}
     cas, vus, doublons, dans = [], set(), [], set()
@@ -424,7 +445,8 @@ def dax_icp_choisi(colonnes, membres, libelles=None) -> tuple:
             doublons.append((kpi, nom))
             continue
         dans.add(kpi)
-        for cle in (kpi, libelles.get(kpi)):
+        autres = libelles.get(kpi)
+        for cle in [kpi] + (autres if isinstance(autres, list) else [autres]):
             cle = str(cle or "").strip()
             if cle and cle.casefold() not in vus:
                 vus.add(cle.casefold())
@@ -787,6 +809,8 @@ FP_TABLE_DEFAUT = {
     "rows": "calcul",          # chaque rangée affiche : "calcul" | "kpi"
     "baseRow": "calcul",       # (rows = calcul) la base affiche : "calcul" | "kpi"
     "kpiLabel": True,          # KPI affiché par son libellé (lookup), sinon le nom
+    "labelColumn": "",         # le libellé vient de cette colonne de la table de
+                               # correspondance ; "" = kpiLabelLookup.labelColumn
     "includeBase": True,       # la rangée de la mesure de base
     "includeTargets": True,    # les rangées des cibles
     "excludeKpis": [],
@@ -803,7 +827,7 @@ def _fp_liste(v) -> list:
 
 def fp_table_specs(fp) -> list:
     """Réglages normalisés de chaque table paramètre, dans l'ordre du config :
-    [{name, rows, baseRow, kpiLabel, includeBase, includeTargets,
+    [{name, rows, baseRow, kpiLabel, labelColumn, includeBase, includeTargets,
     excludeKpis, excludeVariations, excludeBranches}].
 
     `fieldParameter.tables` fait foi dès qu'il existe (une liste vide = aucune
@@ -843,6 +867,7 @@ def fp_table_specs(fp) -> list:
         s["baseRow"] = "kpi" if s["baseRow"] == "kpi" else "calcul"
         for k in ("kpiLabel", "includeBase", "includeTargets"):
             s[k] = bool(s[k])
+        s["labelColumn"] = str(s["labelColumn"] or "").strip()
         for k in ("excludeKpis", "excludeVariations", "excludeBranches"):
             s[k] = _fp_liste(s[k])
         out.append(s)
@@ -1962,7 +1987,6 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
     lkp_key   = lkp.get("keyColumn") or "mesure"
     lkp_lbl   = lkp.get("labelColumn") or "libelle_indicateur"
     lkp_key_ref = "'" + lkp_table.replace("'", "''") + "'" + bracket(lkp_key)
-    lkp_lbl_ref = "'" + lkp_table.replace("'", "''") + "'" + bracket(lkp_lbl)
     # Garde-fou : sans la table de correspondance dans le modèle, le
     # LOOKUPVALUE rendrait la table paramètre invalide. On retombe alors sur le
     # nom brut plutôt que de casser la génération.
@@ -1972,6 +1996,31 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
         log(f"⚠ table de correspondance « {lkp_table} » absente du modèle, "
             f"les tables paramètre afficheront le nom brut de l'ICP. "
             f"Corriger fieldParameter.kpiLabelLookup.table.")
+    # La colonne qui donne le libellé, table par table : la sienne, sinon la
+    # commune. Une colonne absente du modèle (ajoutée à l'Excel, pas encore
+    # actualisée dans Desktop) rendrait lui aussi la table invalide.
+    lkp_cols = colonnes_table(tables_dir, lkp_table) if lkp_ok else {}
+    lkp_par_casse = {c.casefold(): c for c in lkp_cols}
+
+    def colonne_libelle(spec) -> str:
+        """La colonne du modèle où `spec` lit ses libellés, "" = le nom brut."""
+        if not (spec["kpiLabel"] and lkp_ok):
+            return ""
+        return (lkp_par_casse.get(spec["labelColumn"].casefold())
+                or lkp_par_casse.get(lkp_lbl.casefold()) or "")
+
+    if lkp_ok:
+        for s_ in fp_specs:
+            voulue = s_["labelColumn"] or lkp_lbl
+            if not (s_["kpiLabel"] and "kpi" in (s_["rows"], s_["baseRow"])) \
+                    or voulue.casefold() in lkp_par_casse:
+                continue
+            repli = colonne_libelle(s_)
+            log(f"⚠ table paramètre « {s_['name']} » : la colonne « {voulue} » est "
+                f"absente de « {lkp_table} » dans le modèle (actualiser la table "
+                "dans Power BI Desktop si elle vient d'être ajoutée à l'Excel), "
+                + (f"le libellé vient de « {repli} »." if repli else
+                   "l'ICP s'affiche par le nom de sa mesure."))
     fp_kpi_col    = fp.get("kpiColumn") or "Indicateur"
     fp_calc_col   = fp.get("calcColumn") or "Calcul"
     fp_base_lbl   = fp.get("baseLabel") or "Base"
@@ -2483,11 +2532,17 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
                     "modèle, ignorée.")
             else:
                 colonnes.append(dax_table_ref(pos[0]) + bracket(pos[1]))
+        # un segment peut montrer le libellé commun, ou toute colonne de la
+        # table de correspondance citée dans les réglages
+        citees = [colonne_de_dax(c) for c in colonnes]
         libelles_icp: dict = {}
-        try:
-            libelles_icp = read_attribute_map(td["path"], lkp_key, lkp_lbl)
-        except (SystemExit, Exception):
-            libelles_icp = {}
+        for col in dict.fromkeys([lkp_lbl] + [
+                c for t_, c in citees if t_.casefold() == lkp_table.casefold()]):
+            try:
+                for k, v in read_attribute_map(td["path"], lkp_key, col).items():
+                    libelles_icp.setdefault(k, []).append(v)
+            except (SystemExit, Exception):
+                continue
         captee = match_kpi(prefixe + " x", sorted(bases, key=len, reverse=True))
         if not colonnes:
             log("⚠ ICP choisi : aucune colonne ne dit quel ICP est choisi (ni "
@@ -2631,8 +2686,15 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
             baseRow = « kpi » : seule la rangée de BASE l'affiche, les
             variations gardant le nom du calcul. Le KPI s'affiche par son
             libellé (LOOKUPVALUE) si kpiLabel et que la table de
-            correspondance existe, sinon par le nom de sa mesure."""
+            correspondance existe, sinon par le nom de sa mesure.
+
+            Une colonne choisie pour la table (labelColumn) peut être remplie
+            en partie (un nom court pour quelques ICP) : une case vide y
+            retombe sur le nom de la mesure. Une colonne qui n'est pas du
+            texte est convertie, l'affichage étant une colonne texte."""
             par_kpi = spec["rows"] == "kpi"
+            col_lbl = colonne_libelle(spec)
+            lbl_ref = "'" + lkp_table.replace("'", "''") + "'" + bracket(col_lbl)
             lines = []
             for r in rows:
                 disp0, ref, order, kpi, calc, branch = r[:6]
@@ -2640,9 +2702,13 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
                     order = kpi_order[kpi]
                 montre_kpi = par_kpi or (spec["baseRow"] == "kpi"
                                          and calc == fp_base_lbl)
-                if montre_kpi and spec["kpiLabel"] and lkp_ok:
-                    disp = ("LOOKUPVALUE(" + lkp_lbl_ref + ", " + lkp_key_ref
+                if montre_kpi and col_lbl:
+                    disp = ("LOOKUPVALUE(" + lbl_ref + ", " + lkp_key_ref
                             + ', "' + dax_str(kpi) + '")')
+                    if spec["labelColumn"]:
+                        disp = "COALESCE(" + disp + ', "' + dax_str(kpi) + '")'
+                        if lkp_cols[col_lbl] not in ("string", ""):
+                            disp += ' & ""'
                 elif montre_kpi:
                     disp = '"' + dax_str(kpi) + '"'
                 else:
@@ -2655,18 +2721,23 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
         # les libellés que le LOOKUPVALUE trouvera, lus dans l'Excel des
         # indicateurs quand il porte la colonne (sinon l'aperçu dit « libellé
         # de Weight » : la valeur n'existe qu'au rafraîchissement)
-        libelles: dict = {}
-        if lkp_ok and any(s_["kpiLabel"] and "kpi" in (s_["rows"], s_["baseRow"])
-                          for s_ in fp_specs):
-            try:
-                libelles = read_attribute_map(td["path"], lkp_key, lkp_lbl)
-            except (SystemExit, Exception):
-                libelles = {}
+        libelles_par_col: dict = {}        # colonne -> {ICP: libellé}
+
+        def libelles_de(col) -> dict:
+            if col not in libelles_par_col:
+                try:
+                    libelles_par_col[col] = read_attribute_map(td["path"], lkp_key, col)
+                except (SystemExit, Exception):
+                    libelles_par_col[col] = {}
+            return libelles_par_col[col]
 
         def decrire(spec, rows):
             """Les rangées de `spec` pour l'aperçu : la MÊME logique
             d'affichage que build_expr, en texte lisible, triées par ordre."""
             par_kpi = spec["rows"] == "kpi"
+            col_lbl = colonne_libelle(spec)
+            libelles = (libelles_de(col_lbl) if col_lbl
+                        and "kpi" in (spec["rows"], spec["baseRow"]) else {})
             out = []
             for r in rows:
                 disp0, ref, order, kpi, calc, branch = r[:6]
@@ -2674,7 +2745,7 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
                     order = kpi_order[kpi]
                 montre_kpi = par_kpi or (spec["baseRow"] == "kpi"
                                          and calc == fp_base_lbl)
-                libelle = bool(montre_kpi and spec["kpiLabel"] and lkp_ok)
+                libelle = bool(montre_kpi and col_lbl)
                 if libelle:
                     disp = libelles.get(kpi) or kpi
                 elif montre_kpi:
@@ -2695,6 +2766,18 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
             fp_detail.append({"name": spec["name"], "rows": spec["rows"],
                               "rangees": decrire(spec, rows),
                               "etat": "vide" if not rows else ""})
+            # deux ICP sous un même libellé ne font qu'un dans le segment
+            sous: dict = {}
+            for x in fp_detail[-1]["rangees"]:
+                if x["libelle_trouve"]:
+                    sous.setdefault(x["affichage"].casefold(), {})[x["indicateur"]] = \
+                        x["affichage"]
+            for noms in sous.values():
+                if len(noms) > 1:
+                    fp_statuses.append(
+                        f"⚠ {spec['name']} : le même libellé « "
+                        + next(iter(noms.values())) + " » pour " + ", ".join(noms)
+                        + ", le segment ne les distinguera pas")
             if not rows:
                 # {} n'est pas une table DAX valide : on n'y touche pas
                 fp_statuses.append(f"⚠ {spec['name']} : aucune rangée après ses "

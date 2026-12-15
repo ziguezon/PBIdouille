@@ -2,8 +2,8 @@
 """Éditeur des tables paramètre de champ (onglet Mesures → Paramètres de champ).
 
 Une LISTE de tables, chacune avec ses réglages : ce qu'affichent ses rangées,
-ce qu'affiche sa rangée de base, si le KPI paraît sous son libellé, si elle
-garde la base et les cibles, et quels KPI / variations / branches elle écarte.
+ce qu'affiche sa rangée de base, sous quel nom le KPI paraît (sa mesure, ou
+une colonne de la table de correspondance), si elle garde la base et les cibles, et quels KPI / variations / branches elle écarte.
 La forme du config est celle de generate_measures.fp_table_specs ; ce widget
 ne fait que l'éditer.
 
@@ -30,6 +30,7 @@ from qtpy.QtWidgets import (
     QListWidget,
     QMessageBox,
     QPushButton,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -46,7 +47,10 @@ def _base_neuve(nom: str) -> dict:
 
 
 class EditeurTablesParametre(QWidget):
-    """Liste des tables à gauche, réglages de la table choisie à droite."""
+    """Liste des tables à gauche, sur toute la hauteur ; à droite, des pages
+    dont la première porte les réglages de la table choisie. L'onglet Mesures
+    y ajoute les siennes (contenu, réglages communs…, cf.
+    tab_config._build_parametres_tab)."""
 
     changed = Signal()
 
@@ -58,6 +62,7 @@ class EditeurTablesParametre(QWidget):
         self._specs: list = []
         self._vocab = {"kpis": [], "variations": [], "branches": []}
         self._base_label = "Réel"
+        self._col_commune, self._colonnes = "", []
         self._loading = False
         self._courant = -1
 
@@ -65,10 +70,11 @@ class EditeurTablesParametre(QWidget):
         h.setContentsMargins(0, 0, 0, 0)
 
         # -- gauche : la liste ------------------------------------------------
-        gauche = QVBoxLayout()
+        cote = QWidget()
+        cote.setFixedWidth(250)
+        gauche = QVBoxLayout(cote)
+        gauche.setContentsMargins(0, 0, 0, 0)
         self.liste = QListWidget()
-        self.liste.setMaximumWidth(260)
-        self.liste.setMinimumHeight(150)
         self.liste.currentRowChanged.connect(self._choisir)
         gauche.addWidget(self.liste, 1)
         boutons = QHBoxLayout()
@@ -88,12 +94,14 @@ class EditeurTablesParametre(QWidget):
         for b in (self.b_ajouter, self.b_dupliquer, self.b_retirer):
             boutons.addWidget(b)
         gauche.addLayout(boutons)
-        h.addLayout(gauche)
+        h.addWidget(cote)
+        self.pages = QTabWidget()
+        h.addWidget(self.pages, 1)
 
         # -- droite : la table choisie ------------------------------------------
         self.detail = QWidget()
         g = QGridLayout(self.detail)
-        g.setContentsMargins(8, 0, 0, 0)
+        g.setContentsMargins(8, 8, 8, 0)
         r = 0
 
         self.ed_nom = QLineEdit()
@@ -134,14 +142,19 @@ class EditeurTablesParametre(QWidget):
         g.addWidget(self.cmb_base, r, 1)
         r += 1
 
-        self.chk_libelle = QCheckBox(
-            "Afficher l'ICP sous son libellé (« Poids ») plutôt que sa mesure (« Weight »)")
-        self.chk_libelle.setToolTip(
-            "Le libellé vient de la table de correspondance (réglages communs,\n"
-            "plus bas). Si elle manque au modèle, on retombe sur le nom de la\n"
-            "mesure, et le journal le dit.")
-        self.chk_libelle.stateChanged.connect(self._edite)
-        g.addWidget(self.chk_libelle, r, 0, 1, 2)
+        self.cmb_libelle = QComboBox()
+        self.cmb_libelle.setToolTip(
+            "Le nom sous lequel l'ICP paraît, là où une rangée l'affiche :\n"
+            "celui de sa mesure, le libellé commun, ou n'importe quelle colonne\n"
+            "de la table de correspondance (TD_Indicateurs), comme un nom court.\n"
+            "Grisé quand aucune rangée n'affiche l'ICP (réglages juste au-dessus).\n\n"
+            "Une case vide de la colonne choisie retombe sur le nom de la mesure.\n"
+            "La liste vient du modèle : une colonne ajoutée à l'Excel y paraît\n"
+            "après une actualisation enregistrée dans Power BI Desktop.")
+        self.cmb_libelle.currentIndexChanged.connect(self._edite)
+        self.lbl_libelle = QLabel("L'ICP s'affiche par :")
+        g.addWidget(self.lbl_libelle, r, 0)
+        g.addWidget(self.cmb_libelle, r, 1)
         r += 1
 
         garde = QHBoxLayout()
@@ -184,12 +197,17 @@ class EditeurTablesParametre(QWidget):
         r += 1
         g.setColumnStretch(1, 1)
         g.setRowStretch(r, 1)
-        h.addWidget(self.detail, 1)
 
+        self.page_table = QWidget()
+        pv = QVBoxLayout(self.page_table)
+        pv.setContentsMargins(0, 0, 0, 0)
+        pv.addWidget(self.detail)
         self.lbl_vide = QLabel("Aucune table paramètre : cliquer sur « Ajouter ».")
         self.lbl_vide.setStyleSheet(f"color:{TEXT_DIM};")
-        h.addWidget(self.lbl_vide, 1)
+        pv.addWidget(self.lbl_vide)
+        self.pages.addTab(self.page_table, "Table choisie")
         self.set_base_label("")
+        self._remplir_libelles("", True)
         self._rafraichir_liste()
 
     # ---- API ---------------------------------------------------------------
@@ -205,6 +223,35 @@ class EditeurTablesParametre(QWidget):
         self._base_label = texte or "Base"
         self.cmb_base.setItemText(0, "« " + self._base_label + " »")
         self._maj_usage()
+
+    def set_colonnes(self, commune, colonnes) -> None:
+        """Les noms que « L'ICP s'affiche par » propose : `commune`, la colonne
+        des réglages communs, et `colonnes`, celles de la table de
+        correspondance dans le modèle."""
+        if (commune, list(colonnes)) == (self._col_commune, self._colonnes):
+            return
+        self._col_commune, self._colonnes = commune, list(colonnes)
+        self._afficher(self._courant)
+
+    def _remplir_libelles(self, choisie, libelle) -> None:
+        """`choisie` : la colonne propre à la table ("" = la commune) ;
+        `libelle` : faux = le nom de la mesure. Une colonne que le modèle n'a
+        pas reste choisie, et le dit."""
+        c = self.cmb_libelle
+        avant, self._loading = self._loading, True
+        c.clear()
+        c.addItem("le nom de sa mesure", None)
+        c.addItem("le libellé commun" + (f" ({self._col_commune})"
+                                         if self._col_commune else ""), "")
+        noms = {x.casefold(): x for x in self._colonnes}
+        for x in self._colonnes:
+            c.addItem(f"la colonne {x}", x)
+        if choisie and choisie.casefold() not in noms:
+            c.addItem(f"la colonne {choisie} (absente du modèle)", choisie)
+            noms[choisie.casefold()] = choisie
+        voulue = None if not libelle else noms.get(choisie.casefold(), "")
+        c.setCurrentIndex(next(i for i in range(c.count()) if c.itemData(i) == voulue))
+        self._loading = avant
 
     def load(self, specs) -> None:
         self._specs = [copy.deepcopy(s) for s in specs]
@@ -335,7 +382,7 @@ class EditeurTablesParametre(QWidget):
         self.ed_nom.setText(s["name"])
         self.cmb_rows.setCurrentIndex(1 if s["rows"] == "kpi" else 0)
         self.cmb_base.setCurrentIndex(1 if s["baseRow"] == "kpi" else 0)
-        self.chk_libelle.setChecked(s["kpiLabel"])
+        self._remplir_libelles(s["labelColumn"], s["kpiLabel"])
         self.chk_base.setChecked(s["includeBase"])
         self.chk_cibles.setChecked(s["includeTargets"])
         v = self._vocab
@@ -363,7 +410,9 @@ class EditeurTablesParametre(QWidget):
         v = self._vocab
         s["rows"] = self.cmb_rows.currentData()
         s["baseRow"] = self.cmb_base.currentData()
-        s["kpiLabel"] = self.chk_libelle.isChecked()
+        colonne = self.cmb_libelle.currentData()
+        s["kpiLabel"] = colonne is not None
+        s["labelColumn"] = colonne or ""
         s["includeBase"] = self.chk_base.isChecked()
         s["includeTargets"] = self.chk_cibles.isChecked()
         s["excludeKpis"] = self._exclusions(self.cmb_kpis, v["kpis"], avant["excludeKpis"])
@@ -380,7 +429,9 @@ class EditeurTablesParametre(QWidget):
         # en « par KPI », toutes les rangées montrent déjà le KPI
         self.cmb_base.setEnabled(not par_kpi)
         self.lbl_base.setEnabled(not par_kpi)
-        self.chk_libelle.setEnabled(par_kpi or self.cmb_base.currentData() == "kpi")
+        montre = par_kpi or self.cmb_base.currentData() == "kpi"
+        self.cmb_libelle.setEnabled(montre)
+        self.lbl_libelle.setEnabled(montre)
         self._maj_usage()
 
     def _maj_usage(self) -> None:

@@ -295,7 +295,6 @@ def parametres():
     choisir("P_Indicateurs_parCalcul")
     ap.montrer_table("P_Indicateurs_parCalcul", "Weight")
     page = ct.inner.currentWidget()
-    page.setSizes([430, 560])
     sauver(page, "parametres_onglet")
     # une table neuve : YTD seulement, sans les cibles
     ed._specs.append(dict(copy.deepcopy(gm.FP_TABLE_DEFAUT), name="P_YTD_seul"))

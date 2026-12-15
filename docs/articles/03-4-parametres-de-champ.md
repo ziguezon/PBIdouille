@@ -6,9 +6,13 @@ Un **paramètre de champ** est une table Power BI qui liste des mesures. Placé 
 segment, il permet de choisir quelle mesure un visuel affiche : `Réel`, `7d avg`,
 `PY`, ou un autre ICP.
 
-PBIdouille écrit ces tables à partir des ICP, des cibles et des variations. L'onglet
-se lit de haut en bas : les **réglages** de chaque table, puis **ce qu'elle
-contiendra**.
+PBIdouille écrit ces tables à partir des ICP, des cibles et des variations. Dans
+l'onglet, la liste des tables est à gauche. À droite, une page par sujet :
+
+- **Table choisie** : ses réglages et, dessous, ce qu'elle contiendra ;
+- **ICP par table** : quels ICP sont dans quelles tables ;
+- **Réglages communs** : les noms de colonnes et la table des libellés ;
+- **Libellés des calculs** : le texte des segments sur `TD_Calculs`.
 
 ![L'onglet Paramètres de champ, sur la table P_Indicateurs_parCalcul](../ressources/images/parametres_onglet.png)
 
@@ -54,7 +58,7 @@ est corrigée à la génération suivante, et le journal le signale.
 1. Cliquer **Ajouter** sous la liste et donner un nom à la table.
 2. Choisir ce qu'affiche chaque rangée : voir [Les trois usages](#les-trois-usages).
 3. Décocher ce que la table ne doit pas contenir.
-4. Vérifier le résultat dans **Contenu de la table**, en bas.
+4. Vérifier le résultat dans **Contenu de la table**, sous les réglages.
 5. Cliquer **Sauvegarder**, enregistrer dans Power BI Desktop s'il est ouvert, puis lancer
    **Générer les mesures**.
 6. Fermer Desktop **sans enregistrer** et rouvrir le `.pbip`.
@@ -108,7 +112,7 @@ La phrase affichée sous les réglages rappelle l'usage de la table choisie.
 | **Nom** | `name` | Le nom de la table dans le modèle |
 | **Chaque rangée affiche** | `rows` | `calcul` (défaut) ou `kpi` |
 | **La rangée de base affiche** | `baseRow` | `calcul` (défaut) ou `kpi`. Sans effet quand chaque rangée affiche déjà l'ICP |
-| **Afficher l'ICP sous son libellé** | `kpiLabel` | Là où l'ICP s'affiche, utilise son libellé (`Poids`) plutôt que le nom de sa mesure (`Weight`). Coché par défaut |
+| **L'ICP s'affiche par** | `kpiLabel`, `labelColumn` | Là où l'ICP s'affiche : le nom de sa mesure (`Weight`), le libellé commun (`Poids`, par défaut), ou une autre colonne de `TD_Indicateurs`. Voir [Choisir le nom de l'ICP](#choisir-le-nom-de-licp) |
 | **Garder : la rangée de base** | `includeBase` | Décoché, l'ICP hors branche disparaît. La base d'une branche, comme `Weight YTD`, reste |
 | **Garder : les cibles** | `includeTargets` | Décoché, les rangées des cibles disparaissent |
 | **ICP** | `excludeKpis` | Les ICP de la table |
@@ -119,9 +123,32 @@ La phrase affichée sous les réglages rappelle l'usage de la table choisie.
 ce qui est **décoché**. Un ICP ou une variation ajouté plus tard entre donc de lui-même
 dans chaque table.
 
+### Choisir le nom de l'ICP
+
+Chaque table peut afficher l'ICP sous un autre nom : le libellé complet dans l'une, un
+nom court dans l'autre. **L'ICP s'affiche par** propose :
+
+| Choix | Ce que montre le segment |
+|---|---|
+| **le nom de sa mesure** | `Weight` |
+| **le libellé commun** | La colonne des réglages communs, `libelle_indicateur` |
+| **la colonne …** | N'importe quelle autre colonne de la table des libellés |
+
+```json
+{ "name": "P_Indicateurs_court", "rows": "kpi", "labelColumn": "nom_court" }
+```
+
+- Le choix est grisé quand aucune rangée n'affiche l'ICP : il faut **l'ICP** dans
+  **Chaque rangée affiche** ou dans **La rangée de base affiche**.
+- Une case vide dans la colonne choisie donne le nom de la mesure.
+- La liste vient du **modèle**. Une colonne ajoutée à l'Excel y paraît après avoir
+  actualisé `TD_Indicateurs` dans Power BI Desktop et enregistré. Une colonne choisie que
+  le modèle n'a pas est remplacée par le libellé commun, et le journal le signale.
+- Deux ICP sous un même nom ne font qu'un choix dans le segment. Un avertissement les nomme.
+
 ## Les réglages communs
 
-**Réglages communs**, sous la liste, s'appliquent à toutes les tables.
+La page **Réglages communs**, à côté de **Table choisie**, s'applique à toutes les tables.
 
 | Réglage | Dans `fieldParameter` | Rôle |
 |---|---|---|
@@ -132,7 +159,7 @@ dans chaque table.
 | **Branche « hors branche »** | `noBranchLabel` | La branche de ce qui n'est dans aucune branche, comme `Réel`. Vide : `Base` |
 | **Libellés (table)** | `kpiLabelLookup.table` | La table qui donne les libellés, comme `TD_Indicateurs` |
 | **Libellés (colonne clé)** | `kpiLabelLookup.keyColumn` | La colonne qui contient le nom de la mesure |
-| **Libellés (colonne affichée)** | `kpiLabelLookup.labelColumn` | La colonne qui contient le libellé |
+| **Libellés (colonne commune)** | `kpiLabelLookup.labelColumn` | La colonne du libellé, pour les tables qui n'en choisissent pas une autre |
 | **Relier la colonne ICP de chaque table à cette table** | `relateKpiColumn` | Cochée par défaut : voir ci-dessous. Décochée, le config porte `false` |
 | **Créer et relier TD_Calculs et TD_Calculs_Branches** | `calcTables` | Cochée par défaut : voir [Les tables TD_Calculs](#les-tables-td_calculs-et-td_calculs_branches). Décochée, le config porte `false` |
 
@@ -222,10 +249,10 @@ seul, il y en a deux.
 
 ## Lire l'aperçu
 
-Le bas de l'onglet se recalcule à chaque réglage modifié. C'est la génération elle-même,
+L'aperçu se recalcule à chaque réglage modifié. C'est la génération elle-même,
 lancée en aperçu : rien n'est écrit.
 
-### Quels ICP dans quelles tables
+### ICP par table
 
 Chaque case donne le nombre de rangées d'un ICP dans une table, et `0` veut dire qu'il
 en est absent. L'infobulle liste ses calculs. Cliquer sur une case ouvre cette table sur

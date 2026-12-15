@@ -13,11 +13,11 @@ les fichiers sont trouvés sans aucun réglage.
 Mon rapport\
   Ventes.pbip                 le fichier à ouvrir
   Ventes.Report\              les pages et les visuels
+    figer.json                les visuels à figer, pour ce rapport
   Ventes.SemanticModel\       les tables et les mesures
   measures_config.json        ce que PBIdouille doit générer
   TD_Indicateurs.xlsx         la description des ICP
   propagation.json            qui copie le formatage de qui
-  figer.json                  les visuels à figer
   _backupsPBIdouille\         les sauvegardes
 ```
 
@@ -29,7 +29,7 @@ Seuls les trois premiers viennent de Power BI. PBIdouille sait créer tous les a
 | `measures_config.json` | Les variations, les branches, les paramètres de champ | PBIdouille le propose s'il manque | Pour l'onglet **Mesures** |
 | `TD_Indicateurs.xlsx` | Les libellés, les couleurs et l'ordre des ICP | PBIdouille le propose s'il manque, ou Excel | Non, sauf pour ce qui s'en sert |
 | `propagation.json` | La grille des sources de l'onglet Rapport | Écrit par le bouton **Enregistrer** de la grille | Non |
-| `figer.json` | Les cases cochées dans **Figer les mesures des visuels** | Écrit tout seul quand une case change | Non |
+| `figer.json`, dans le `.Report` | Les cases cochées dans **Figer les mesures des visuels** | Écrit tout seul quand une case change | Non |
 | `_backupsPBIdouille` | Les copies faites avant chaque écriture | Écrit tout seul | Non |
 
 ## Où PBIdouille cherche chaque fichier
@@ -70,8 +70,11 @@ et propose de le [créer](01-barre-du-haut.md#un-config-sans-td_indicateurs).
 
 ### `propagation.json` et `figer.json`
 
-Toujours à côté du dossier `.Report`, donc en général à côté du `.pbip`. Leur emplacement
-ne se règle pas.
+`propagation.json` est toujours à côté du dossier `.Report`, donc en général à côté du
+`.pbip`. Les copies d'un rapport rangées dans un même dossier le partagent.
+
+`figer.json` est **dans** le dossier `.Report` : chaque copie du rapport a le sien. Leur
+emplacement ne se règle pas.
 
 ### La bibliothèque de variations
 

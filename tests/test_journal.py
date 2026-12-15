@@ -1147,12 +1147,13 @@ check("la case est moins arrondie (rayon 3 px)",
 
 print("   les Reglages globaux s'expliquent")
 glob = onglet._dlg_reglages                     # la fenetre ⚙ Reglages
-# Paramètres de champ (leur onglet, plus une page des Réglages) : 1 ⓘ (la
-# case) + 8 réglages communs ; les réglages PAR TABLE sont dans l'éditeur de
+# Paramètres de champ (leur onglet, sans groupe unique : la page entière) : 1 ⓘ
+# (la case) + les réglages communs ; les réglages PAR TABLE sont dans l'éditeur de
 # liste, avec leurs infobulles
 for ou, titre, n_min in ((onglet.inner.widget(tc.IDX_PARAM), "Paramètres de champ", 9),
                          (glob, "Génération (settings)", 9)):
-    gbx = [g for g in ou.findChildren(QGroupBox) if g.title() == titre]
+    gbx = ([ou] if ou is onglet.inner.widget(tc.IDX_PARAM)
+           else [g for g in ou.findChildren(QGroupBox) if g.title() == titre])
     aides = [b for b in gbx[0].findChildren(QToolButton)
              if b.text() == "ⓘ" and len(b.toolTip()) > 15] if gbx else []
     resumes = [l for l in gbx[0].findChildren(QLabel)

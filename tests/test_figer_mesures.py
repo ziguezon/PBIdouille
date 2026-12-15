@@ -10,7 +10,8 @@ Un petit rapport est fabriqué de toutes pièces dans un dossier jetable :
   3. ce qui a été fait à la main entre les deux est gardé ;
   4. ce qui est refusé (rien n'est écrit) et ce qui est signalé ;
   5. l'onglet Rapport : pages et visuels cochés, rien sans case cochée ;
-  6. la carte (figer.json) : les cases gardées d'une fois à l'autre.
+  6. la carte (figer.json, dans le .Report) : les cases gardées d'une fois à
+     l'autre, propres à chaque copie du rapport.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -280,8 +282,22 @@ class Proj:
 
 
 t.project = Proj()
+# l'ancien fichier partagé, à côté du .pbip : il dirait l'inverse de l'état
+PARTAGE = REP.parent / "figer.json"
+PARTAGE.write_text(json.dumps({"version": 1, "visuels": {}, "pages": {
+    "p2": {"nom": "", "figer": True}}}), encoding="utf-8")
 t._remplir_figer()
 a = t.arbre_figer
+figes = sorted(x["cle"] for x in fm.inventaire(REP) if x["etat"] != fm.PARAMETRE)
+check("sans carte : ce qui est déjà figé est coché, le reste non",
+      figes and sorted(t._coches_figer()) == figes and not fm.carte_path(REP).exists())
+check("l'ancien figer.json partagé n'est pas lu, et le journal le dit une fois",
+      t.journal.texte().count("n'est plus lu") == 1)
+t._remplir_figer()
+check("… une seule fois", t.journal.texte().count("n'est plus lu") == 1)
+PARTAGE.unlink()
+fm.ecrire_carte(REP, {"version": 1, "pages": {}, "visuels": {}})
+t._remplir_figer()
 check("une ligne par page, un visuel par ligne, avec son état",
       [a.topLevelItem(i).text(0) for i in range(a.topLevelItemCount())]
       == ["Page p1", "Page p2"]
@@ -377,6 +393,19 @@ for abime in ("{ pas du json", "[]", '{"pages": {"p1": true}}'):
     check(f"fichier abîmé ({abime}) : jamais écrasé, et le journal le dit",
           CARTE.read_text(encoding="utf-8") == abime and "ne se lit pas" in t.journal.texte())
 check("… les cases à l'écran restent", "p1/ligne" in t._coches_figer())
+
+print("7. deux copies dans le même dossier")
+CARTE.unlink()
+COPIE = REP.parent / "Copie.Report"
+shutil.copytree(REP, COPIE)
+fm.ecrire_carte(REP, {"version": 1, "visuels": {}, "pages": {"p1": {"nom": "", "figer": True}}})
+check("cocher dans l'une ne coche rien dans l'autre",
+      fm.lire_carte(REP)["pages"] and not fm.lire_carte(COPIE)["pages"]
+      and not fm.carte_path(COPIE).exists())
+shutil.rmtree(COPIE)
+shutil.copytree(REP, COPIE)
+check("copier le dossier .Report emporte ses cases",
+      fm.lire_carte(COPIE) == fm.lire_carte(REP))
 
 TMP.cleanup()
 print("\n" + ("TOUT OK" if _ok else "*** DES ECHECS ***"))
