@@ -811,8 +811,9 @@ est la table « par calcul » complète.
 
 | Réglage | Défaut | Effet |
 |---|---|---|
-| `rows` | `"calcul"` | ce qu'affiche chaque rangée : le **calcul** (Réel, 7d avg, PY…) ou le **ICP** (`"kpi"` — rangées alors triées par ICP) |
+| `rows` | `"calcul"` | ce qu'affiche chaque rangée : le **calcul** (Réel, 7d avg, PY…), l'**ICP** (`"kpi"`, rangées alors triées par ICP), ou l'**ICP et le calcul** (`"kpi_calcul"` : « Poids », « Poids 7d avg »…, la base n'affichant que l'ICP) |
 | `baseRow` | `"calcul"` | (`rows` = calcul) la rangée de **base** affiche `baseLabel`, ou l'ICP (`"kpi"`) : un segment unique où l'on choisit l'ICP *et* ses calculs |
+| `branchInDisplay` | `false` | une rangée de branche nomme sa branche (son `label` s'il en a un) : « YTD » au lieu d'un second « Réel », « YTD 7d avg » ; avec l'ICP, « Poids YTD 7d avg ». Les rangées hors branche ne changent pas |
 | `kpiLabel` | `true` | là où l'ICP s'affiche : son **libellé** (`LOOKUPVALUE` sur `kpiLabelLookup`) plutôt que le nom de sa mesure |
 | `labelColumn` | `""` | une autre colonne de la table de correspondance pour le libellé de **cette** table (un nom court…) ; vide = `kpiLabelLookup.labelColumn`. Case vide = nom de la mesure (`COALESCE`) ; colonne absente du modèle = libellé commun, avec un avertissement |
 | `includeBase` | `true` | garder la rangée de la mesure de base (hors branche — la base d'une branche, « YTD », est un calcul de la branche et reste) |

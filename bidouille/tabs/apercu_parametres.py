@@ -174,7 +174,9 @@ class ApercuParametres(QWidget):
             return
         etat = t.get("etat") or ""
         couleur = COULEUR_ETAT.get(etat, TEXT_DIM)
-        quoi = "un ICP par rangée" if t.get("rows") == "kpi" else "un calcul par rangée"
+        quoi = {"kpi": "un ICP par rangée",
+                "kpi_calcul": "un ICP et son calcul par rangée"}.get(
+            t.get("rows"), "un calcul par rangée")
         self.lbl_table.setText(
             f"<b>{_html(t['name'])}</b>  <span style='color:{TEXT_DIM}'>"
             f"{len(t['rangees'])} rangées, {quoi}</span>"

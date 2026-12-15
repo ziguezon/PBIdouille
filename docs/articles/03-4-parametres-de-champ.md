@@ -102,6 +102,7 @@ Le config ne retient que ce qui s'écarte des valeurs par défaut :
 | **le calcul** | **« Réel »** | `Réel`, `7d avg`, `PY`… | Un segment d'ICP relié à `Indicateur` |
 | **le calcul** | **l'ICP** | L'ICP et ses calculs, dans le même segment : `Poids`, `7d avg`, `PY`… | Rien de plus |
 | **l'ICP** | sans objet | `Poids`, `Pas`… | Un segment sur la colonne `Calcul` |
+| **l'ICP et le calcul** | sans objet | `Poids`, `Poids 7d avg`, `Pas`, `Pas 7d avg`… | Rien de plus : chaque choix se lit seul |
 
 La phrase affichée sous les réglages rappelle l'usage de la table choisie.
 
@@ -110,8 +111,9 @@ La phrase affichée sous les réglages rappelle l'usage de la table choisie.
 | Réglage | Dans le config | Effet |
 |---|---|---|
 | **Nom** | `name` | Le nom de la table dans le modèle |
-| **Chaque rangée affiche** | `rows` | `calcul` (défaut) ou `kpi` |
+| **Chaque rangée affiche** | `rows` | `calcul` (défaut), `kpi`, ou `kpi_calcul` : l'ICP puis son calcul, la base n'affichant que l'ICP |
 | **La rangée de base affiche** | `baseRow` | `calcul` (défaut) ou `kpi`. Sans effet quand chaque rangée affiche déjà l'ICP |
+| **Affichage : nommer la branche** | `branchInDisplay` | Voir [Deux branches dans une table](#deux-branches-dans-une-table) |
 | **L'ICP s'affiche par** | `kpiLabel`, `labelColumn` | La colonne de `TD_Indicateurs` dont l'ICP prend le nom, là où il s'affiche. Voir [Choisir le nom de l'ICP](#choisir-le-nom-de-licp) |
 | **Garder : la rangée de base** | `includeBase` | Décoché, l'ICP hors branche disparaît. La base d'une branche, comme `Weight YTD`, reste |
 | **Garder : les cibles** | `includeTargets` | Décoché, les rangées des cibles disparaissent |
@@ -146,6 +148,22 @@ nom court dans l'autre. **L'ICP s'affiche par** propose toutes les colonnes de
   actualisé `TD_Indicateurs` dans Power BI Desktop et enregistré. Une colonne choisie que
   le modèle n'a pas est remplacée par le libellé commun, et le journal le signale.
 - Deux ICP sous un même nom ne font qu'un choix dans le segment. Un avertissement les nomme.
+
+### Deux branches dans une table
+
+Une table qui garde le Réel et YTD a deux rangées « Réel » par ICP : celle de `Weight`
+et celle de `Weight YTD`. Seule la colonne `Branche` les distingue, et un segment sur
+l'affichage montre deux fois le même mot. **Nommer la branche** règle ça :
+
+| Rangée | Sans l'option | Avec l'option | Avec l'option et l'ICP et le calcul |
+|---|---|---|---|
+| `Weight` | `Réel` | `Réel` | `Poids` |
+| `Weight 7d avg` | `7d avg` | `7d avg` | `Poids 7d avg` |
+| `Weight YTD` | `Réel` | `YTD` | `Poids YTD` |
+| `Weight YTD 7d avg` | `7d avg` | `YTD 7d avg` | `Poids YTD 7d avg` |
+
+La branche s'affiche par son libellé quand elle en a un (**⚙ Réglages → Branches**),
+comme `Annuel` au lieu de `YTD`. Les rangées hors branche ne changent pas.
 
 ## Les réglages communs
 

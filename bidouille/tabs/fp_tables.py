@@ -117,12 +117,16 @@ class EditeurTablesParametre(QWidget):
         self.cmb_rows = QComboBox()
         self.cmb_rows.addItem("le calcul (Réel, 7d avg, PY…)", "calcul")
         self.cmb_rows.addItem("l'ICP", "kpi")
+        self.cmb_rows.addItem("l'ICP et le calcul (Poids, Poids 7d avg…)", "kpi_calcul")
         self.cmb_rows.setToolTip(
             "« le calcul » : on y choisit un CALCUL. Usage : UN ICP × plusieurs\n"
             "calculs : l'ICP vient d'un segment sur TD_KPI, relié à la colonne\n"
             "Indicateur.\n\n"
             "« l'ICP » : on y choisit un ICP. Usage : UN calcul × plusieurs ICP :\n"
-            "le calcul vient d'un segment sur la colonne Calcul.")
+            "le calcul vient d'un segment sur la colonne Calcul.\n\n"
+            "« l'ICP et le calcul » : chaque rangée porte son nom complet,\n"
+            "« Poids », « Poids 7d avg », « Pas 7d avg »… La rangée de base\n"
+            "affiche l'ICP seul.")
         self.cmb_rows.currentIndexChanged.connect(self._edite)
         g.addWidget(QLabel("Chaque rangée affiche :"), r, 0)
         g.addWidget(self.cmb_rows, r, 1)
@@ -156,6 +160,18 @@ class EditeurTablesParametre(QWidget):
         self.lbl_libelle = QLabel("L'ICP s'affiche par :")
         g.addWidget(self.lbl_libelle, r, 0)
         g.addWidget(self.cmb_libelle, r, 1)
+        r += 1
+
+        self.chk_branche = QCheckBox("nommer la branche (YTD, YTD 7d avg…)")
+        self.chk_branche.setToolTip(
+            "Pour une table qui montre plusieurs branches : la rangée de base\n"
+            "d'une branche affiche le nom de la branche (son libellé s'il en a\n"
+            "un, ⚙ Réglages → Branches) au lieu d'un second « Réel », et ses\n"
+            "variations le portent devant leur calcul : « YTD 7d avg ».\n"
+            "Avec l'ICP : « Poids YTD », « Poids YTD 7d avg ».")
+        self.chk_branche.stateChanged.connect(self._edite)
+        g.addWidget(QLabel("Affichage :"), r, 0)
+        g.addWidget(self.chk_branche, r, 1)
         r += 1
 
         garde = QHBoxLayout()
@@ -396,7 +412,8 @@ class EditeurTablesParametre(QWidget):
         s = gm.fp_table_specs({"tables": [self._specs[i]]})[0]
         self._loading = True
         self.ed_nom.setText(s["name"])
-        self.cmb_rows.setCurrentIndex(1 if s["rows"] == "kpi" else 0)
+        self.cmb_rows.setCurrentIndex(max(0, self.cmb_rows.findData(s["rows"])))
+        self.chk_branche.setChecked(s["branchInDisplay"])
         self.cmb_base.setCurrentIndex(1 if s["baseRow"] == "kpi" else 0)
         self._remplir_libelles(s["labelColumn"], s["kpiLabel"])
         self.chk_base.setChecked(s["includeBase"])
@@ -431,6 +448,7 @@ class EditeurTablesParametre(QWidget):
         s["labelColumn"] = colonne or ""
         s["includeBase"] = self.chk_base.isChecked()
         s["includeTargets"] = self.chk_cibles.isChecked()
+        s["branchInDisplay"] = self.chk_branche.isChecked()
         s["excludeKpis"] = self._exclusions(self.cmb_kpis, v["kpis"], avant["excludeKpis"])
         s["excludeVariations"] = self._exclusions(
             self.cmb_vars, v["variations"], avant["excludeVariations"])
@@ -441,8 +459,8 @@ class EditeurTablesParametre(QWidget):
         self.changed.emit()
 
     def _maj_etats(self) -> None:
-        par_kpi = self.cmb_rows.currentData() == "kpi"
-        # en « par KPI », toutes les rangées montrent déjà le KPI
+        par_kpi = self.cmb_rows.currentData() != "calcul"
+        # par ICP, ou ICP et calcul : toutes les rangées montrent déjà l'ICP
         self.cmb_base.setEnabled(not par_kpi)
         self.lbl_base.setEnabled(not par_kpi)
         self._maj_usage()
@@ -454,6 +472,9 @@ class EditeurTablesParametre(QWidget):
         if self.cmb_rows.currentData() == "kpi":
             t = ("On y choisit un ICP : UN calcul × plusieurs ICP, le calcul venant "
                  "d'un segment sur la colonne Calcul.")
+        elif self.cmb_rows.currentData() == "kpi_calcul":
+            t = ("Chaque rangée porte son nom complet, l'ICP puis son calcul : "
+                 "un segment où chaque choix se lit seul, « Poids 7d avg ».")
         elif self.cmb_base.currentData() == "kpi":
             t = ("On y choisit l'ICP ET ses calculs dans un même segment : la base "
                  "affiche l'ICP, les variations leur calcul.")

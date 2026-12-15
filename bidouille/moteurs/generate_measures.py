@@ -806,8 +806,11 @@ def param_table_file(table, expr, kpi_col, calc_col, branch_col, lineages) -> st
 # ajoutés plus tard entrent d'eux-mêmes dans chaque table, comme avant. Dans
 # excludeBranches, "" désigne les rangées hors branche.
 FP_TABLE_DEFAUT = {
-    "rows": "calcul",          # chaque rangée affiche : "calcul" | "kpi"
+    "rows": "calcul",          # chaque rangée affiche : "calcul" | "kpi" |
+                               # "kpi_calcul" (l'ICP puis son calcul)
     "baseRow": "calcul",       # (rows = calcul) la base affiche : "calcul" | "kpi"
+    "branchInDisplay": False,  # une rangée de branche nomme sa branche : « YTD »
+                               # au lieu d'un second « Réel », « YTD 7d avg »
     "kpiLabel": True,          # KPI affiché par son libellé (lookup), sinon le nom
     "labelColumn": "",         # le libellé vient de cette colonne de la table de
                                # correspondance ; "" = kpiLabelLookup.labelColumn
@@ -863,15 +866,20 @@ def fp_table_specs(fp) -> list:
         s = dict(FP_TABLE_DEFAUT, includeBase=commun_base, kpiLabel=commun_lbl)
         s.update({k: t[k] for k in FP_TABLE_DEFAUT if k in t})
         s["name"] = nom
-        s["rows"] = "kpi" if s["rows"] == "kpi" else "calcul"
+        s["rows"] = s["rows"] if s["rows"] in ("kpi", "kpi_calcul") else "calcul"
         s["baseRow"] = "kpi" if s["baseRow"] == "kpi" else "calcul"
-        for k in ("kpiLabel", "includeBase", "includeTargets"):
+        for k in ("kpiLabel", "includeBase", "includeTargets", "branchInDisplay"):
             s[k] = bool(s[k])
         s["labelColumn"] = str(s["labelColumn"] or "").strip()
         for k in ("excludeKpis", "excludeVariations", "excludeBranches"):
             s[k] = _fp_liste(s[k])
         out.append(s)
     return out
+
+
+def fp_montre_icp(spec) -> bool:
+    """Vrai si une rangée au moins de la table affiche l'ICP."""
+    return spec["rows"] != "calcul" or spec["baseRow"] == "kpi"
 
 
 def colonne_de_parametre(bloc):
@@ -1991,7 +1999,7 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
     # LOOKUPVALUE rendrait la table paramètre invalide. On retombe alors sur le
     # nom brut plutôt que de casser la génération.
     lkp_ok = (tables_dir / (lkp_table + ".tmdl")).exists()
-    if not lkp_ok and any(s_["kpiLabel"] and "kpi" in (s_["rows"], s_["baseRow"])
+    if not lkp_ok and any(s_["kpiLabel"] and fp_montre_icp(s_)
                           for s_ in fp_specs):
         log(f"⚠ table de correspondance « {lkp_table} » absente du modèle, "
             f"les tables paramètre afficheront le nom brut de l'ICP. "
@@ -2012,7 +2020,7 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
     if lkp_ok:
         for s_ in fp_specs:
             voulue = s_["labelColumn"] or lkp_lbl
-            if not (s_["kpiLabel"] and "kpi" in (s_["rows"], s_["baseRow"])) \
+            if not (s_["kpiLabel"] and fp_montre_icp(s_)) \
                     or voulue.casefold() in lkp_par_casse:
                 continue
             repli = colonne_libelle(s_)
@@ -2680,6 +2688,35 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
         for rank, i in enumerate(order_idx):
             fp_rows[i][2] = rank
 
+        def morceaux(spec, r) -> list:
+            """Ce qu'affiche la rangée `r` de `spec`, morceau par morceau :
+            [("icp", "")] pour le nom de l'ICP, [("txt", texte)] sinon ; ils
+            se lisent séparés d'une espace.
+
+            rows = « kpi » : l'ICP. « kpi_calcul » : l'ICP puis le calcul
+            (« Sleep », « Sleep An - 1 »), la base n'affichant que l'ICP.
+            « calcul » : le calcul, ou l'ICP sur la rangée de base si
+            baseRow = « kpi ». branchInDisplay glisse le nom de la branche
+            (son libellé s'il en a un) après l'ICP ou devant le calcul, et
+            remplace le « Réel » de la base d'une branche : deux branches
+            dans une même table ne donnent plus deux « Réel »."""
+            disp0, calc, vid, cible, bcle = r[0], r[4], r[6], r[7], r[9]
+            base = vid is None and not cible
+            branche = []
+            if spec["branchInDisplay"] and bcle:
+                d = branches.get(bcle)
+                lib = str(d.get("label") or "").strip() if isinstance(d, dict) else ""
+                branche = [("txt", lib or bcle)]
+            if spec["rows"] == "kpi":
+                return [("icp", "")] + branche
+            if spec["rows"] == "kpi_calcul":
+                return [("icp", "")] + branche + ([] if base else [("txt", disp0)])
+            if spec["baseRow"] == "kpi" and calc == fp_base_lbl:
+                return [("icp", "")] + branche
+            if branche and base:
+                return branche
+            return branche + [("txt", disp0)]
+
         def build_expr(spec, rows):
             """Le DAX de la table `spec`. rows = « kpi » : chaque rangée affiche
             le KPI (c'est lui qu'on y choisit) et se range à son rang de KPI.
@@ -2700,19 +2737,32 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
                 disp0, ref, order, kpi, calc, branch = r[:6]
                 if par_kpi:
                     order = kpi_order[kpi]
-                montre_kpi = par_kpi or (spec["baseRow"] == "kpi"
-                                         and calc == fp_base_lbl)
-                if montre_kpi and col_lbl:
-                    disp = ("LOOKUPVALUE(" + lbl_ref + ", " + lkp_key_ref
-                            + ', "' + dax_str(kpi) + '")')
+                if col_lbl:
+                    nom_icp = ("LOOKUPVALUE(" + lbl_ref + ", " + lkp_key_ref
+                               + ', "' + dax_str(kpi) + '")')
                     if spec["labelColumn"]:
-                        disp = "COALESCE(" + disp + ', "' + dax_str(kpi) + '")'
+                        nom_icp = "COALESCE(" + nom_icp + ', "' + dax_str(kpi) + '")'
                         if lkp_cols[col_lbl] not in ("string", ""):
-                            disp += ' & ""'
-                elif montre_kpi:
-                    disp = '"' + dax_str(kpi) + '"'
+                            nom_icp += ' & ""'
                 else:
-                    disp = '"' + dax_str(disp0) + '"'
+                    nom_icp = None            # le nom de la mesure : du texte
+                # les textes voisins fusionnent en une chaîne ; l'ICP seul
+                # donne exactement le DAX d'avant
+                pieces, tampon = [], []
+                for genre, texte in morceaux(spec, r):
+                    if genre == "icp" and nom_icp is None:
+                        tampon.append(kpi)
+                    elif genre == "icp":
+                        if tampon:
+                            pieces.append('"' + dax_str(" ".join(tampon) + " ") + '"')
+                            tampon = []
+                        pieces.append(nom_icp)
+                    else:
+                        tampon.append(texte)
+                if tampon:
+                    pieces.append('"' + dax_str((" " if pieces else "")
+                                                + " ".join(tampon)) + '"')
+                disp = " & ".join(pieces)
                 lines.append('    (' + disp + ", NAMEOF(" + ref + "), " + str(order)
                              + ', "' + dax_str(kpi) + '", "' + dax_str(calc)
                              + '", "' + dax_str(branch) + '")')
@@ -2737,22 +2787,19 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
             par_kpi = spec["rows"] == "kpi"
             col_lbl = colonne_libelle(spec)
             libelles = (libelles_de(col_lbl) if col_lbl
-                        and "kpi" in (spec["rows"], spec["baseRow"]) else {})
+                        and fp_montre_icp(spec) else {})
             out = []
             for r in rows:
                 disp0, ref, order, kpi, calc, branch = r[:6]
                 if par_kpi:
                     order = kpi_order[kpi]
-                montre_kpi = par_kpi or (spec["baseRow"] == "kpi"
-                                         and calc == fp_base_lbl)
+                m = morceaux(spec, r)
+                montre_kpi = any(g == "icp" for g, _t in m)
                 libelle = bool(montre_kpi and col_lbl)
-                if libelle:
-                    disp = libelles.get(kpi) or kpi
-                elif montre_kpi:
-                    disp = kpi
-                else:
-                    disp = disp0
+                nom_icp = (libelles.get(kpi) or kpi) if libelle else kpi
+                disp = " ".join(nom_icp if g == "icp" else t for g, t in m)
                 out.append({"affichage": disp, "libelle": libelle,
+                            "nom_icp": nom_icp if libelle else "",
                             "libelle_trouve": bool(libelle and libelles.get(kpi)),
                             "mesure": ref[1:-1] if ref.startswith("[") else ref,
                             "ordre": order, "indicateur": kpi, "calcul": calc,
@@ -2770,8 +2817,8 @@ def _generate(model_dir, config, *, dry_run=None, remove_orphans=None, log=print
             sous: dict = {}
             for x in fp_detail[-1]["rangees"]:
                 if x["libelle_trouve"]:
-                    sous.setdefault(x["affichage"].casefold(), {})[x["indicateur"]] = \
-                        x["affichage"]
+                    sous.setdefault(x["nom_icp"].casefold(), {})[x["indicateur"]] = \
+                        x["nom_icp"]
             for noms in sous.values():
                 if len(noms) > 1:
                     fp_statuses.append(
