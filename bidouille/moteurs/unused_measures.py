@@ -166,6 +166,24 @@ DAX_STRING_RE  = re.compile(r'"(?:[^"]|"")*"')
 DAX_BRACKET_RE = re.compile(r"\[(?:[^\]]|\]\])*\]")
 
 
+# --- index des références [..] : ce qui garde l'analyse linéaire -----------
+# Un crochet ouvrant, puis rien qui soit un crochet, puis le fermant. Pour un
+# nom SANS crochet, « [nom] » est une sous-chaîne du texte si et seulement si
+# « nom » est l'un de ces jetons : deux jetons ne peuvent pas se chevaucher
+# (chacun contient exactement un « [ » et un « ] »), donc findall les trouve
+# tous. Un nom qui contient un crochet garde l'ancienne recherche.
+BRACKET_TOKEN_RE = re.compile(r"\[([^\[\]]*)\]")
+
+
+def jetons_crochets(text: str) -> set:
+    """Les noms entre crochets d'un texte déjà en minuscules."""
+    return set(BRACKET_TOKEN_RE.findall(text))
+
+
+def sans_crochet(nom: str) -> bool:
+    return "[" not in nom and "]" not in nom
+
+
 def strip_dax_noise(text: str) -> str:
     """DAX débarrassé de ses littéraux et de ses crochets. Ce qui reste d'une
     référence `'Table'[Col]` ou `Table[Col]`, c'est le nom de table — et une
@@ -561,15 +579,46 @@ def analyze() -> dict:
     illisibles: dict = {}
     report_refs = report_used(names, illisibles)
     pat = {n: bracket_ref(n).lower() for n in names}
-    struct_refs: dict[str, list] = {}
+
+    # Index des références [..] de chaque bloc, lu UNE fois : chercher chaque
+    # nom dans chaque bloc coûtait mesures × blocs (et colonnes × mesures plus
+    # bas), ce qui rendait ChopChop très lent sur un gros rapport. Les tests
+    # ci-dessous restent les mêmes ; l'index ne fait que les réserver aux blocs
+    # qui citent le nom (cf. jetons_crochets).
+    par_nom: dict = {}
     for n in names:
-        hits = [(b["kind"], b["label"]) for b in other_blocks if pat[n] in b["text"]]
-        if hits:
-            struct_refs[n] = hits
+        if sans_crochet(n):
+            par_nom.setdefault(n.lower(), []).append(n)
+    a_crochet = [n for n in names if not sans_crochet(n)]
+    jetons_m = {a: jetons_crochets(measures[a]["block"]) for a in names}
+    jetons_b = [jetons_crochets(b["text"]) for b in other_blocks]
+    mesures_par_jeton: dict = {}
+    for a in names:
+        for j in jetons_m[a]:
+            mesures_par_jeton.setdefault(j, []).append(a)
+    blocs_par_jeton: dict = {}
+    for i, js in enumerate(jetons_b):
+        for j in js:
+            blocs_par_jeton.setdefault(j, []).append(i)
+
+    struct_refs: dict[str, list] = {}
+    for i, b in enumerate(other_blocks):
+        cites = [n for j in jetons_b[i] for n in par_nom.get(j, ())]
+        cites += [n for n in a_crochet if pat[n] in b["text"]]
+        for n in cites:
+            struct_refs.setdefault(n, []).append((b["kind"], b["label"]))
 
     # graphe mesure -> mesures qu'elle référence, et l'inverse
-    edges = {a: {b for b in names if b != a and pat[b] in measures[a]["block"]} for a in names}
-    referencers = {n: sorted(a for a in names if n in edges[a]) for n in names}
+    edges = {}
+    for a in names:
+        cibles = {n for j in jetons_m[a] for n in par_nom.get(j, ())}
+        cibles |= {n for n in a_crochet if pat[n] in measures[a]["block"]}
+        cibles.discard(a)
+        edges[a] = cibles
+    referencers = {n: [] for n in names}
+    for a in sorted(names):
+        for b in edges[a]:
+            referencers[b].append(a)
 
     # fermeture transitive depuis les racines
     via: dict[str, str] = {}
@@ -635,12 +684,19 @@ def analyze() -> dict:
             return "import"
         return "structural"
 
+    tous_blocs = list(range(len(other_blocks)))
     for (t, c), info in columns.items():
         key = (t, c)
         klow = (t.lower(), c.lower())
         qre = _qualified_res(t, c)
         bare = "[" + c.lower().replace("]", "]]") + "]"
         hits: list = []
+        # seuls les blocs qui citent [c] peuvent la référencer (cf. index)
+        if sans_crochet(c):
+            blocs_c = blocs_par_jeton.get(c.lower(), [])
+            mesures_c = mesures_par_jeton.get(c.lower(), [])
+        else:
+            blocs_c, mesures_c = tous_blocs, list(measures)
 
         if klow in rel_low:
             hits.append(("relation", "relationships.tmdl"))
@@ -652,7 +708,8 @@ def analyze() -> dict:
             hits.append(("hiérarchie", f"'{t}'"))
         # DAX qualifié dans les blocs hors mesures (tables/colonnes calculées,
         # rôles...) + réf non qualifiée dans les blocs de SA table
-        for b in other_blocks:
+        for i in blocs_c:
+            b = other_blocks[i]
             if qre.search(b["text"]) or (b.get("table") == t and bare in b["text"]):
                 hits.append((b["kind"], b["label"]))
         # extendedProperties / annotations de SA table qui citent son nom en
@@ -692,7 +749,8 @@ def analyze() -> dict:
                 # ci-dessus) — sinon un simple « Type modifié » suffirait à
                 # protéger chaque colonne importée
                 ttext = ttext.replace(m_src.get(t, "").lower(), " ")
-            in_measures = any(m["table"] == t and bare in m["block"] for m in measures.values())
+            in_measures = any(measures[n]["table"] == t and bare in measures[n]["block"]
+                              for n in mesures_c)
             if bare in ttext and not in_measures:
                 hits.append(("propriétés de la table", f"'{t}'"))
 
@@ -702,8 +760,9 @@ def analyze() -> dict:
         # mesures qui la référencent (qualifié partout, ou non qualifié dans
         # les mesures de SA table)
         mrefs = sorted(
-            n for n, m in measures.items()
-            if qre.search(m["block"]) or (m["table"] == t and bare in m["block"])
+            n for n in mesures_c
+            if qre.search(measures[n]["block"])
+            or (measures[n]["table"] == t and bare in measures[n]["block"])
         )
         if mrefs:
             col_meas_refs[key] = mrefs
