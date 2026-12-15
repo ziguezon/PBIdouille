@@ -504,6 +504,11 @@ class ReportTab(QWidget):
                                "(les colonnes manquantes sont créées).")
         btn_palette.clicked.connect(self._open_colors_dialog)
         opts.addWidget(btn_palette)
+        btn_td = QPushButton("Éditer les indicateurs…")
+        btn_td.setToolTip("Éditer TD_Indicateurs sans ouvrir Excel : cellules,\n"
+                          "lignes et colonnes.")
+        btn_td.clicked.connect(self._open_indicateurs_dialog)
+        opts.addWidget(btn_td)
         opts.addStretch()
         self.btn_colorize = QPushButton("Colorer")
         self.btn_colorize.setToolTip(
@@ -651,6 +656,26 @@ class ReportTab(QWidget):
                 for cle, valeur in (("clé", td["keyColumn"]),
                                     ("fond", td["fillColumn"]),
                                     ("texte", td["textColumn"]))))
+
+    def _open_indicateurs_dialog(self):
+        from tabs.dialog_indicateurs import IndicateursDialog
+        if not self.project:
+            return
+        td = self._td_spec()
+        if not Path(td["path"]).exists():
+            QMessageBox.information(
+                self, "Excel des indicateurs",
+                f"{Path(td['path']).name} n'existe pas encore : le créer depuis "
+                "l'onglet Mesures (⚙ Réglages → Excel des indicateurs → Créer…).")
+            return
+        try:
+            kpis = model_reader.kpis(self.project)
+        except Exception:
+            kpis = []
+        dlg = IndicateursDialog(td["path"], key_col=td["keyColumn"], model_kpis=kpis,
+                                project_root=self.project.folder, parent=self)
+        dlg.exec_() if hasattr(dlg, "exec_") else dlg.exec()
+        self._refresh_td_label()
 
     def _open_colors_dialog(self):
         from tabs.dialog_couleurs import CouleursDialog

@@ -2120,9 +2120,11 @@ puis :
       **Créer TD_Indicateurs.xlsx…** sous la barre de l'onglet Mesures, ou
       **Créer…** dans ⚙ Réglages → Excel des indicateurs
       (`demarrage.td_pour_config` : le chemin et les colonnes du config,
-      `generate_measures.indicateurs_xlsx` ; les mesures de base de
-      `read_measures`) ; vérifier dans ⚙ Réglages la colonne de dates, la table et
-      le dossier des mesures de base ;
+      `generate_measures.indicateurs_xlsx`). Le classeur est créé VIDE et se
+      remplit dans l'éditeur des indicateurs (`tabs\dialog_indicateurs.py`,
+      écrit par `xlsx_lecture.ecrire_tableau`), dont « Ajouter les mesures
+      manquantes » part des mesures de base ; vérifier dans ⚙ Réglages la
+      colonne de dates, la table et le dossier des mesures de base ;
 - [ ] la table dimension (équivalent TD_KPI) avec une colonne = noms de
       mesures ;
 - [ ] après la première génération : les relations TD → P_xxx[Indicateur]

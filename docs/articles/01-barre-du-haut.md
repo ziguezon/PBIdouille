@@ -63,10 +63,10 @@ Le config de départ n'a aucune variation : le bouton **Bibliothèque…** des
 ⚙ **Réglages**. Ces réglages se vérifient avant la première génération.
 
 Si le rapport n'a pas non plus de `TD_Indicateurs.xlsx`, une case propose de le créer en
-même temps : une ligne par mesure de base, avec les colonnes `mesure`,
-`libelle_indicateur`, `couleur_fill` et `couleur_text`, dans un tableau Excel. Il reste à
-l'importer dans Power BI Desktop, comme table, pour que les libellés et les couleurs
-servent.
+même temps, **vide** : les colonnes `mesure`, `libelle_indicateur`, `couleur_fill` et
+`couleur_text`, dans un tableau Excel. On le remplit ensuite dans
+[l'éditeur des indicateurs](02-reglages.md#éditer-les-indicateurs). Il reste à l'importer
+dans Power BI Desktop, comme table, pour que les libellés et les couleurs servent.
 
 Rien n'est jamais écrasé : un fichier déjà présent n'est pas touché.
 
@@ -78,10 +78,10 @@ TD_Indicateurs.xlsx…**. Le classeur est créé pour **ce** config :
 
 - à l'endroit que le config indique, dans [Réglages](02-reglages.md#excel-des-indicateurs) ;
 - avec ses noms de colonnes : la clé, le libellé, les deux couleurs, et l'ordre s'il en a un ;
-- une ligne par mesure de base, telle que la génération la voit : la table et le dossier
-  des mesures du config.
+- vide : deviner les ICP d'après les mesures se trompait trop souvent.
 
-Une fenêtre montre le chemin, le nombre de lignes et les colonnes avant d'écrire.
+Une fenêtre montre le chemin et les colonnes avant d'écrire, puis
+[l'éditeur des indicateurs](02-reglages.md#éditer-les-indicateurs) s'ouvre pour le remplir.
 
 ## Restaurer une sauvegarde
 

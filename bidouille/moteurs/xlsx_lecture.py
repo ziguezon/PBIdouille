@@ -185,3 +185,136 @@ def ecrire_cellule(xlsx, cle, kpi, colonne, valeur, avant_ecriture=None) -> None
         substituer(wb, source, avant_ecriture)
     finally:
         wb.close()
+
+
+# ---- le tableau entier : l'éditeur de TD_Indicateurs ------------------------
+
+def _rempli(v) -> bool:
+    return v is not None and str(v).strip() != ""
+
+
+def _zone(ws):
+    """(tableau Excel ou None, dernière colonne, dernière ligne) de la zone
+    qu'occupe le tableau de la 1re feuille : celui qui part de A1, sinon
+    toute la partie utilisée de la feuille.
+
+    La zone d'un tableau s'étend aux colonnes COLLÉES à sa droite qui ont un
+    en-tête, et aux lignes collées sous lui qui ont une valeur : l'éditeur des
+    couleurs, comme openpyxl en général, ajoute ses colonnes à la suite de la
+    feuille sans agrandir le tableau, et le reste de l'outil lit la feuille
+    entière. Ce qui est séparé du tableau par une colonne ou une ligne vide
+    reste dehors, et ecrire_tableau ne l'écrase jamais."""
+    from openpyxl.utils import range_boundaries
+
+    for t in ws.tables.values():
+        c1, l1, c2, l2 = range_boundaries(t.ref)
+        if (c1, l1) == (1, 1):
+            while _rempli(ws.cell(1, c2 + 1).value):
+                c2 += 1
+            while any(_rempli(ws.cell(l2 + 1, c).value) for c in range(1, c2 + 1)):
+                l2 += 1
+            return t, c2, l2
+    return None, ws.max_column, ws.max_row
+
+
+def lire_tableau(xlsx) -> tuple:
+    """(en-têtes, lignes) de la 1re feuille, lus sur un instantané : les
+    formules restent des formules (« =A2*2 »), pour être réécrites telles
+    quelles. Les lignes entièrement vides sont omises."""
+    import openpyxl
+
+    source = Path(xlsx)
+    dossier = tempfile.mkdtemp(prefix="pbidouille_xlsx_",
+                               dir=os.environ.get("PBIDOUILLE_TEMP_EXCEL") or None)
+    copie = Path(dossier) / source.name
+    try:
+        shutil.copy2(source, copie)
+        wb = openpyxl.load_workbook(copie)
+        try:
+            ws = wb.worksheets[0]
+            _t, nc, nl = _zone(ws)
+            entetes = ["" if ws.cell(1, c).value is None else str(ws.cell(1, c).value)
+                       for c in range(1, nc + 1)]
+            while entetes and not entetes[-1].strip():
+                entetes.pop()
+            lignes = []
+            for r in range(2, nl + 1):
+                ligne = [ws.cell(r, c).value for c in range(1, len(entetes) + 1)]
+                if any(v is not None and str(v).strip() for v in ligne):
+                    lignes.append(ligne)
+            return entetes, lignes
+        finally:
+            wb.close()
+    finally:
+        shutil.rmtree(dossier, ignore_errors=True)
+
+
+def ecrire_tableau(xlsx, entetes, lignes, avant_ecriture=None) -> None:
+    """Remplace le contenu du tableau de la 1re feuille par `entetes` et
+    `lignes` (listes de valeurs, None = vide), et ajuste le tableau Excel
+    (zone, colonnes, filtre) pour que Power BI lise exactement ça.
+
+    Chaque colonne garde le style de sa cellule d'en-tête et de sa 1re ligne ;
+    une colonne neuve prend celui de la dernière. Ce qui est hors du tableau
+    n'est pas touché, et une zone qui grandirait par-dessus des cellules
+    remplies hors du tableau est refusée (ValueError) plutôt que de les
+    écraser. Les en-têtes doivent être uniques et non vides : un tableau Excel
+    l'exige."""
+    import openpyxl
+    from openpyxl.utils import get_column_letter as lettre
+    from openpyxl.worksheet.table import TableColumn
+
+    entetes = [str(h).strip() for h in entetes]
+    if not entetes or any(not h for h in entetes):
+        raise ValueError("Chaque colonne doit avoir un nom.")
+    vus = set()
+    for h in entetes:
+        if h.casefold() in vus:
+            raise ValueError(f"La colonne « {h} » apparaît deux fois.")
+        vus.add(h.casefold())
+
+    source = Path(xlsx)
+    wb = openpyxl.load_workbook(source)       # sans data_only : garde les formules
+    try:
+        ws = wb.worksheets[0]
+        table, nc, nl = _zone(ws)
+        nc_neuf, nl_neuf = len(entetes), 1 + max(len(lignes), 1)
+        if table is not None:
+            for r in range(1, max(nl, nl_neuf) + 1):
+                for c in range(1, max(nc, nc_neuf) + 1):
+                    hors = r > nl or c > nc
+                    dedans = r <= nl_neuf and c <= nc_neuf
+                    if hors and dedans and ws.cell(r, c).value not in (None, ""):
+                        raise ValueError(
+                            f"La cellule {lettre(c)}{r}, hors du tableau, serait "
+                            f"écrasée : la déplacer dans {source.name} d'abord.")
+        styles = {}
+        for c in range(1, nc_neuf + 1):
+            modele = min(c, max(nc, 1))
+            styles[c] = (copy(ws.cell(1, modele)._style), copy(ws.cell(2, modele)._style))
+        largeurs = {c: ws.column_dimensions[lettre(min(c, max(nc, 1)))].width
+                    for c in range(nc + 1, nc_neuf + 1)}
+        for r in range(1, max(nl, nl_neuf) + 1):
+            for c in range(1, max(nc, nc_neuf) + 1):
+                ws.cell(r, c).value = None
+        for c, h in enumerate(entetes, 1):
+            cellule = ws.cell(1, c)
+            cellule.value = h
+            cellule._style = copy(styles[c][0])
+        for r, ligne in enumerate(lignes, 2):
+            for c in range(1, nc_neuf + 1):
+                cellule = ws.cell(r, c)
+                cellule.value = ligne[c - 1] if c - 1 < len(ligne) else None
+                if r > nl or c > nc:
+                    cellule._style = copy(styles[c][1])
+        for c, w in largeurs.items():
+            if w:
+                ws.column_dimensions[lettre(c)].width = w
+        if table is not None:
+            table.ref = f"A1:{lettre(nc_neuf)}{nl_neuf}"
+            if table.autoFilter is not None:
+                table.autoFilter.ref = table.ref
+            table.tableColumns = [TableColumn(id=i, name=h) for i, h in enumerate(entetes, 1)]
+        substituer(wb, source, avant_ecriture)
+    finally:
+        wb.close()

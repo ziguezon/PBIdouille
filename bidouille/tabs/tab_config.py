@@ -404,7 +404,7 @@ class ConfigTab(QWidget):
         self.btn_creer.setToolTip(
             "Écrit un measures_config.json à côté du .pbip, deviné d'après le modèle "
             "(table des mesures, colonne de dates), sans variation.\nPeut aussi créer un "
-            "TD_Indicateurs.xlsx, une ligne par mesure de base.\nN'écrase jamais un "
+            "TD_Indicateurs.xlsx vide, à remplir dans l'outil.\nN'écrase jamais un "
             "fichier existant.")
         self.btn_creer.clicked.connect(self._proposer_depart)
         self.btn_creer.hide()
@@ -420,8 +420,9 @@ class ConfigTab(QWidget):
         self.btn_creer_td = QPushButton("Créer TD_Indicateurs.xlsx…")
         self.btn_creer_td.setToolTip(
             "Écrit l'Excel des indicateurs là où le config l'attend, avec ses noms de "
-            "colonnes : une ligne par mesure de base, le libellé égal au nom, les "
-            "couleurs vides.\nN'écrase jamais un fichier existant.")
+            "colonnes, VIDE : on le remplit ensuite dans l'éditeur, qui s'ouvre, "
+            "avec « Ajouter les mesures manquantes » pour partir des mesures du "
+            "modèle.\nN'écrase jamais un fichier existant.")
         self.btn_creer_td.clicked.connect(lambda: self.creer_td())
         rang_td = QHBoxLayout()
         rang_td.addWidget(self.lbl_td, 1)
@@ -1414,14 +1415,20 @@ class ConfigTab(QWidget):
         b_td_rel.clicked.connect(lambda: self._td_reload_columns(force=True))
         self.b_td_creer = QPushButton("Créer…")
         self.b_td_creer.setToolTip(
-            "Crée ce classeur, qui n'existe pas encore : une ligne par mesure de base, "
-            "avec les colonnes choisies ci-dessous. N'écrase rien.")
+            "Crée ce classeur, qui n'existe pas encore : vide, avec les colonnes "
+            "choisies ci-dessous, à remplir avec « Éditer… ». N'écrase rien.")
         self.b_td_creer.clicked.connect(self._td_creer_depuis_reglages)
         self.g_td_path.textChanged.connect(lambda *_: self._td_maj_bouton_creer())
+        self.b_td_editer = QPushButton("Éditer…")
+        self.b_td_editer.setToolTip(
+            "Éditer ce classeur sans ouvrir Excel : cellules, lignes et colonnes.\n"
+            "Puis actualiser TD_Indicateurs dans Power BI Desktop.")
+        self.b_td_editer.clicked.connect(lambda: self.editer_td(self._td_path_resolu()))
         ligne1.addWidget(QLabel("Fichier :"))
         ligne1.addWidget(self.g_td_path, 1)
         ligne1.addWidget(b_td)
         ligne1.addWidget(self.b_td_creer)
+        ligne1.addWidget(self.b_td_editer)
         ligne1.addWidget(b_td_rel)
         ligne1.addWidget(self._help("Excel des indicateurs", (
             "Le classeur qui décrit les ICP, une ligne par mesure de base.\n"
@@ -2440,8 +2447,8 @@ class ConfigTab(QWidget):
               "le switch sont désactivés ; ils s'activent dans les Réglages.")
         case_td = None
         if not self.project.td_xlsx.exists():
-            case_td = QCheckBox(f"Créer aussi TD_Indicateurs.xlsx ({len(bases)} mesure(s) "
-                                "de base, une par ligne)")
+            case_td = QCheckBox("Créer aussi TD_Indicateurs.xlsx, vide (à remplir "
+                                "ensuite dans ⚙ Réglages → Excel des indicateurs)")
             case_td.setChecked(True)
             boite.setCheckBox(case_td)
         b_creer = boite.addButton("Créer", QMessageBox.AcceptRole)
@@ -2471,13 +2478,15 @@ class ConfigTab(QWidget):
 
     def creer_td(self, config=None, confirmer: bool = True) -> Path | None:
         """Crée le TD qu'attend le config : à son chemin, avec ses colonnes,
-        une ligne par mesure de base telle que la génération la voit. Rend le
-        chemin écrit, ou None. Rien n'est écrasé."""
+        VIDE. Deviner les ICP d'après les mesures se trompait trop souvent :
+        on remplit dans l'éditeur, qui s'ouvre ensuite (quand on confirme), et
+        dont « Ajouter les mesures manquantes » part du modèle sur demande.
+        Rend le chemin écrit, ou None. Rien n'est écrasé."""
         if not self.project or self.project.model_dir is None:
             return None
         config = self._config if config is None else config
         try:
-            _chemin, colonnes, bases = demarrage.td_pour_config(
+            _chemin, colonnes, _bases = demarrage.td_pour_config(
                 config, self.project.model_dir, self.project.folder)
         except (OSError, UnicodeDecodeError) as e:
             self.journal.erreur(f"Modèle illisible : {e}")
@@ -2490,33 +2499,56 @@ class ConfigTab(QWidget):
         if confirmer:
             r = QMessageBox.question(
                 self, "Créer l'Excel des indicateurs",
-                f"Créer {chemin} ?\n\n{len(bases)} ligne(s), une par mesure de base "
-                f"(table {((config.get('settings') or {}).get('sourceTable') or '_mesures')}"
-                ").\nColonnes : " + ", ".join(colonnes)
-                + "\n\nLe libellé vaut le nom de la mesure, les couleurs sont vides.")
+                f"Créer {chemin} ?\n\nVide, avec les colonnes : " + ", ".join(colonnes)
+                + "\n\nL'éditeur s'ouvre ensuite pour le remplir ; « Ajouter les "
+                "mesures manquantes » y pose une ligne par mesure de base du modèle.")
             if r != QMessageBox.Yes:
                 return None
         try:
             chemin.parent.mkdir(parents=True, exist_ok=True)
-            demarrage.ecrire_td(chemin, bases, colonnes)
+            demarrage.ecrire_td(chemin, [], colonnes)
         except (OSError, ImportError) as e:
             self.journal.erreur(f"Création impossible : {e}")
             return None
-        self.journal.info(f"Créé : {chemin} ({len(bases)} ICP)")
+        self.journal.info(f"Créé : {chemin}, vide")
         self.journal.info(f"{chemin.name} est à importer dans Power BI Desktop, comme "
                           "table, pour que les libellés et les couleurs servent.")
         self._td_entetes_cache = []      # ses en-têtes sont à relire
         self._maj_td_manquant()
+        if confirmer:
+            self.editer_td(chemin, config)
         return chemin
+
+    def editer_td(self, chemin=None, config=None) -> None:
+        """Ouvre l'éditeur de TD_Indicateurs sur `chemin` (par défaut celui
+        qu'attend le config), avec les mesures de base du modèle à proposer."""
+        from tabs.dialog_indicateurs import IndicateursDialog
+        if not self.project:
+            return
+        config = self._config if config is None else config
+        chemin = Path(chemin or self.td_attendu(config))
+        if not chemin.exists():
+            self.journal.erreur(f"{chemin.name} n'existe pas : le créer d'abord.")
+            return
+        try:
+            kpis = model_reader.kpis(self.project)
+        except Exception:
+            kpis = []
+        cle = gm.indicateurs_xlsx(config, self.project.folder)["keyColumn"]
+        dlg = IndicateursDialog(chemin, key_col=cle, model_kpis=kpis,
+                                project_root=self.project.folder, parent=self)
+        dlg.exec_() if hasattr(dlg, "exec_") else dlg.exec()
+        self._td_entetes_cache = []
+        self._td_reload_columns(force=True)
 
     def creer_depart(self, avec_td: bool = False) -> list:
         """Écrit les fichiers de départ à côté du .pbip ; [chemins écrits]."""
-        config, _notes, bases = demarrage.config_de_depart(self.project.model_dir)
+        config, _notes, _bases = demarrage.config_de_depart(self.project.model_dir)
         ecrits = []
         try:
             ecrits.append(demarrage.ecrire_config(self.project.config_json, config))
             if avec_td and not self.project.td_xlsx.exists():
-                ecrits.append(demarrage.ecrire_td(self.project.td_xlsx, bases))
+                ecrits.append(demarrage.ecrire_td(self.project.td_xlsx, []))
         except (OSError, ImportError) as e:
             self.journal.erreur(f"Création impossible : {e}")
         for p in ecrits:
@@ -3336,7 +3368,9 @@ class ConfigTab(QWidget):
     def _td_maj_bouton_creer(self):
         """« Créer… » n'a de sens que pour un classeur qui n'existe pas."""
         projet = getattr(self, "project", None)
-        self.b_td_creer.setEnabled(bool(projet) and not self._td_path_resolu().exists())
+        existe = self._td_path_resolu().exists()
+        self.b_td_creer.setEnabled(bool(projet) and not existe)
+        self.b_td_editer.setEnabled(bool(projet) and existe)
 
     def _td_config_du_formulaire(self) -> dict:
         """Le config en mémoire, avec l'Excel tel que le formulaire le décrit

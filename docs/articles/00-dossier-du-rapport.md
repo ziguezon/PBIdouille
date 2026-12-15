@@ -125,7 +125,7 @@ lire ni y générer de mesures.
 | **Propager**, **Colorer**, **Figer les mesures** | Le dossier `.Report` |
 | Supprimer dans **ChopChop** | Le dossier `.SemanticModel` |
 | **Sauvegarder** dans Mesures, **Enregistrer** dans ⚙ Réglages | `measures_config.json` |
-| Modifier les couleurs ou les attributs des ICP | `TD_Indicateurs.xlsx`, qui doit être fermé dans Excel |
+| Modifier les couleurs ou les attributs des ICP, éditer les indicateurs | `TD_Indicateurs.xlsx`, qui doit être fermé dans Excel |
 
 Avant de toucher au rapport, au modèle ou à l'Excel, l'outil range une copie dans
 `_backupsPBIdouille`. Pour le config, l'ancienne version devient `measures_config.json.bak`.

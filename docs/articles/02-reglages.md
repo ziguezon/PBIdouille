@@ -93,9 +93,34 @@ seule fois, pour tout l'outil.
 **↻** relit les colonnes, par exemple après en avoir ajouté une dans Excel.
 
 **Créer…**, à côté de **Parcourir…**, s'allume quand le fichier indiqué n'existe pas. Il
-crée le classeur avec les colonnes choisies sur cette page : une ligne par mesure de base,
-le libellé égal au nom, les couleurs vides, et l'ordre numéroté si une colonne d'ordre est
-choisie. Il ne remplace jamais un fichier existant.
+crée le classeur, vide, avec les colonnes choisies sur cette page. Il ne remplace jamais un
+fichier existant.
+
+### Éditer les indicateurs
+
+**Éditer…** ouvre le classeur dans l'outil, sans passer par Excel. On peut aussi l'ouvrir
+depuis l'onglet Rapport, avec **Éditer les indicateurs…**.
+
+![L'éditeur des indicateurs](../ressources/images/indicateurs_editeur.png)
+
+| Action | Comment |
+|---|---|
+| Modifier une cellule | Double-clic, ou taper directement |
+| Ajouter ou retirer des lignes | **+ Ligne**, **Retirer les lignes** (celles des cellules sélectionnées) |
+| Ajouter, renommer ou retirer une colonne | **+ Colonne…**, **Renommer la colonne…** (ou double-clic sur l'en-tête), **Retirer la colonne** |
+| Partir des mesures du modèle | **Ajouter les mesures manquantes** : une ligne par mesure de base que la clé ne connaît pas encore |
+
+Rien n'est écrit avant **Enregistrer dans l'Excel**. L'Excel est alors sauvegardé dans
+`_backupsPBIdouille`, puis le tableau Excel est ajusté à la grille, pour que Power BI en lise
+toutes les lignes et les colonnes. L'enregistrement est refusé si :
+
+- une même clé apparaît sur deux lignes ;
+- deux colonnes ont le même nom, ou une colonne n'en a pas ;
+- le classeur est ouvert dans Excel ;
+- le tableau grandirait par-dessus des cellules remplies à côté de lui.
+
+Un classeur modifié ailleurs depuis l'ouverture de l'éditeur est signalé avant d'être
+remplacé. Une fois enregistré, actualiser `TD_Indicateurs` dans Power BI Desktop.
 
 ### L'ordre des ICP
 

@@ -122,6 +122,12 @@ check("Créer : le config et le TD sont écrits à côté du .pbip",
 check("la fenêtre relit le projet : l'éditeur s'ouvre, le bouton disparaît",
       tc.inner.isEnabled() and not tc.btn_creer.isVisibleTo(tc)
       and w.btn_config.text().startswith("📄"))
+wb = openpyxl.load_workbook(copie / "TD_Indicateurs.xlsx")
+_l = [[c.value for c in r] for r in wb.active.iter_rows()]
+wb.close()
+check("… le TD de départ est vide : ses en-têtes seulement",
+      _l[0] == list(demarrage.COLONNES_TD)
+      and all(v in (None, "") for r in _l[1:] for v in r))
 check("Créer une seconde fois n'écrase rien", tc.creer_depart(avec_td=True) == [])
 
 print("4. le TD seul, quand le config existe")
@@ -142,10 +148,9 @@ cree = tc.creer_td(config_c, confirmer=False)
 wb = openpyxl.load_workbook(cree)
 lignes_c = [[c.value for c in r] for r in wb.active.iter_rows()]
 wb.close()
-check("créé à son chemin, une ligne par mesure de base, l'ordre numéroté",
+check("créé à son chemin, avec ses colonnes, VIDE : on le remplit dans l'éditeur",
       cree == chemin_c and lignes_c[0] == colonnes_c
-      and [r[0] for r in lignes_c[1:]] == bases_c and [r[4] for r in lignes_c[1:]]
-      == list(range(1, len(bases_c) + 1)))
+      and all(v in (None, "") for r in lignes_c[1:] for v in r) and bases_c)
 cree = tc.creer_td(confirmer=False)
 check("le bouton du bandeau : le TD du config chargé, et le bandeau disparaît",
       cree == copie / "TD_Indicateurs.xlsx" and cree.exists()

@@ -12,14 +12,16 @@ Ce qui est deviné :
     aucun paramètre de champ ni switch : rien n'est écrit dans le modèle tant
     qu'on n'a pas choisi quoi générer (la Bibliothèque en propose).
 
-Le TD_Indicateurs.xlsx de départ a une ligne par mesure de base, avec les
-colonnes que l'outil lit par défaut (generate_measures.INDICATEURS_DEFAUT) et
-un libellé égal au nom. Il est mis en tableau Excel, prêt à importer dans
-Power BI.
+Le TD_Indicateurs.xlsx de départ a les colonnes que l'outil lit par défaut
+(generate_measures.INDICATEURS_DEFAUT), en tableau Excel prêt à importer dans
+Power BI. L'onglet Mesures le crée VIDE : deviner les ICP d'après les mesures
+se trompait trop souvent, on le remplit dans l'éditeur de l'outil
+(tabs/dialog_indicateurs.py), dont « Ajouter les mesures manquantes » part des
+mesures de base sur demande. ecrire_td sait toujours écrire une ligne par
+mesure, pour qui la lui donne.
 
 Un rapport qui A un config mais pas de TD reçoit un TD fait pour CE config
-(td_pour_config) : à l'endroit qu'il donne, avec ses noms de colonnes, une
-ligne par mesure de base telle que la génération la voit.
+(td_pour_config) : à l'endroit qu'il donne, avec ses noms de colonnes.
 
 Rien n'est jamais écrasé : un fichier déjà là fait échouer l'écriture
 (FileExistsError). Le modèle n'est que lu.

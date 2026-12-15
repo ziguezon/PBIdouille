@@ -344,6 +344,15 @@ def rapport():
     d.show()
     sauver(d, "rapport_couleurs")
     d.reject()
+    from tabs.dialog_indicateurs import IndicateursDialog
+    d = IndicateursDialog(td["path"], key_col=td["keyColumn"],
+                          model_kpis=rt._kpis + ["Resting Heart Rate"],
+                          project_root=c, parent=rt)
+    d.resize(1000, 460)
+    d.show()
+    sauver(d, "indicateurs_editeur")
+    d._sale = False
+    d.close()
     rt.close()
 
 
