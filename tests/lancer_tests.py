@@ -3,6 +3,11 @@ from pathlib import Path
 import subprocess
 import sys
 
+# tous les scripts, même ceux qui n'importent pas _fixture, voient la copie
+# figée des projets et jamais le dossier de travail (cf. tests/_fixture.py)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _fixture  # noqa: E402,F401
+
 
 def main():
     dossier = Path(__file__).resolve().parent

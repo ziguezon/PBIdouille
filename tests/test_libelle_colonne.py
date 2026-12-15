@@ -26,9 +26,9 @@ from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 FIT = Path(__file__).resolve().parent.parent
-PBI = FIT.parent / "PowerBI"
-if os.environ.get("PBIDOUILLE_PROJETS", "").strip():
-    PBI = Path(os.environ["PBIDOUILLE_PROJETS"].strip())
+PBI = FIT.parent / "PowerBI_tests"   # copie figée, cf. tests/_fixture.py
+if os.environ.get("PBIDOUILLE_PROJETS_TESTS", "").strip():
+    PBI = Path(os.environ["PBIDOUILLE_PROJETS_TESTS"].strip())
 for p in (FIT, FIT / "bidouille", FIT / "bidouille" / "moteurs", Path(__file__).resolve().parent):
     sys.path.insert(0, str(p))
 from _fixture import exiger_projet, reglages_jetables, PROJET_DEMO as P   # noqa: E402
@@ -177,18 +177,24 @@ ct.inner.setCurrentIndex(tc.IDX_PARAM)
 ed = ct.g_fp_tables
 c = ed.cmb_libelle
 choix = [c.itemData(i) for i in range(c.count())]
-check("la mesure, le commun, puis chaque colonne du modèle sauf la clé",
-      choix[:2] == [None, ""] and {"nom court", "numero", "libelle_indicateur"} <= set(choix)
-      and "mesure" not in choix)
-check("sans choix : le libellé commun", c.currentData() == "" and "libelle_indicateur"
-      in c.currentText())
+textes = [c.itemText(i) for i in range(c.count())]
+check("le menu montre les colonnes du modèle, toutes et rien d'autre",
+      {"mesure", "libelle_indicateur", "nom court", "numero"} <= set(textes)
+      and all(" " not in t or t == "nom court" for t in textes))
+check("… la clé donne le nom de la mesure, la commune suit les réglages communs",
+      choix[textes.index("mesure")] is None
+      and choix[textes.index("libelle_indicateur")] == ""
+      and choix[textes.index("nom court")] == "nom court")
+check("sans choix : la colonne commune", c.currentData() == ""
+      and c.currentText() == "libelle_indicateur")
 ed.liste.setCurrentRow(1)
 check("le choix écrit revient", c.currentData() == "nom court" and c.isEnabled())
 ed.liste.setCurrentRow(2)
 check("une colonne absente reste choisie, et le dit",
       c.currentData() == "nom_disparu" and "absente" in c.currentText())
 ed.liste.setCurrentRow(3)
-check("grisé quand aucune rangée n'affiche l'ICP", not c.isEnabled())
+check("choisissable même quand aucune rangée n'affiche l'ICP",
+      c.isEnabled() and c.currentData() == "numero")
 check("rien n'a été marqué modifié en se promenant", not ct._dirty)
 ed.liste.setCurrentRow(0)
 c.setCurrentIndex(c.findData("numero"))

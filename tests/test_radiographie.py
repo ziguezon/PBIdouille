@@ -35,9 +35,9 @@ from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 FIT = Path(__file__).resolve().parent.parent
-PBI = FIT.parent / "PowerBI"
-if os.environ.get("PBIDOUILLE_PROJETS", "").strip():
-    PBI = Path(os.environ["PBIDOUILLE_PROJETS"].strip())
+PBI = FIT.parent / "PowerBI_tests"   # copie figée, cf. tests/_fixture.py
+if os.environ.get("PBIDOUILLE_PROJETS_TESTS", "").strip():
+    PBI = Path(os.environ["PBIDOUILLE_PROJETS_TESTS"].strip())
 sys.path.insert(0, str(FIT))
 sys.path.insert(0, str(FIT / "bidouille"))
 sys.path.insert(0, str(FIT / "bidouille" / "moteurs"))
@@ -123,10 +123,15 @@ attendus = {"Weight", "Body Fat %", "Average Steps", "Total Steps", "Average Sle
 check("les cinq KPI du rapport sont des familles DAX",
       attendus <= {k for k, f in kpis.items() if f["genre"] == rg.DAX})
 w = {x["nom"]: x for x in kpis["Weight"]["membres"]}
-check("Weight YTD 7d avg descend de Weight YTD, patron « … YTD 7d avg »",
-      w["Weight YTD 7d avg"]["base"] == "Weight YTD"
-      and w["Weight YTD 7d avg"]["patron"] == "… YTD 7d avg"
-      and w["Weight YTD 7d avg"]["par"] == rg.DAX)
+check("Weight 7d avg descend de Weight par son DAX, patron « … 7d avg »",
+      w["Weight 7d avg"]["base"] == "Weight"
+      and w["Weight 7d avg"]["patron"] == "… 7d avg"
+      and w["Weight 7d avg"]["par"] == rg.DAX)
+# la branche YTD enveloppe maintenant la variation (CALCULATE([Weight 7d avg],
+# DATESYTD(...))) : son DAX ne cite plus Weight YTD, seul son nom la rattache
+check("Weight YTD 7d avg est rattachée par son nom, patron « … YTD 7d avg »",
+      w["Weight YTD 7d avg"]["patron"] == "… YTD 7d avg"
+      and w["Weight YTD 7d avg"]["par"] == "nom")
 check("chaque patron courant est trouvé sur au moins cinq KPI",
       all(n >= 5 for p, n in r["patrons"]
           if p in ("… 7d avg", "… YTD", "… PY")))
@@ -266,7 +271,7 @@ check("un filtre de visuel est lu (Calcul = YoY %)",
 casses = [(v["libelle"], c["ref"]) for v in r["visuels"] for c in v["champs"]
           if c["genre"] == "colonne" and not c["connue"]]
 check("le champ absent du modèle (weight obs.lean mass avg) est signalé, et lui seul",
-      [ref for _l, ref in casses] == ["weight obs.lean mass avg"])
+      {ref for _l, ref in casses} == {"weight obs.lean mass avg"})
 check("un visuel sans titre est nommé par son premier champ",
       any(v["libelle"].startswith("Segment · ") for v in r["visuels"]))
 
@@ -556,8 +561,9 @@ check("les colonnes suivent les bandes, de la source au visuel",
           if ordre_b[N[a]["bande"]] < ordre_b[N[b]["bande"]]))
 check("une table calculée qui en lit une autre se place plus loin",
       N[("table", "Weight LOCF")]["couche"] > N[("table", "dim_Date")]["couche"])
-check("ce qui ne mène à aucun visuel est marqué : TD_Indicateurs, Switch KPI",
-      not N[("table", "TD_Indicateurs")]["utilise"] and not N[("mesures", "Switch KPI")]["utilise"]
+check("ce qui ne mène à aucun visuel est marqué : pbi_lineage, ICP choisi 7d avg",
+      not N[("table", "pbi_lineage")]["utilise"]
+      and not N[("mesures", "ICP choisi 7d avg")]["utilise"]
       and N[("table", "weight obs")]["utilise"])
 vl = tab.vue_lignage
 tab.vues.setCurrentWidget(vl)

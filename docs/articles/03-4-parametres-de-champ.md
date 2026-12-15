@@ -112,7 +112,7 @@ La phrase affichée sous les réglages rappelle l'usage de la table choisie.
 | **Nom** | `name` | Le nom de la table dans le modèle |
 | **Chaque rangée affiche** | `rows` | `calcul` (défaut) ou `kpi` |
 | **La rangée de base affiche** | `baseRow` | `calcul` (défaut) ou `kpi`. Sans effet quand chaque rangée affiche déjà l'ICP |
-| **L'ICP s'affiche par** | `kpiLabel`, `labelColumn` | Là où l'ICP s'affiche : le nom de sa mesure (`Weight`), le libellé commun (`Poids`, par défaut), ou une autre colonne de `TD_Indicateurs`. Voir [Choisir le nom de l'ICP](#choisir-le-nom-de-licp) |
+| **L'ICP s'affiche par** | `kpiLabel`, `labelColumn` | La colonne de `TD_Indicateurs` dont l'ICP prend le nom, là où il s'affiche. Voir [Choisir le nom de l'ICP](#choisir-le-nom-de-licp) |
 | **Garder : la rangée de base** | `includeBase` | Décoché, l'ICP hors branche disparaît. La base d'une branche, comme `Weight YTD`, reste |
 | **Garder : les cibles** | `includeTargets` | Décoché, les rangées des cibles disparaissent |
 | **ICP** | `excludeKpis` | Les ICP de la table |
@@ -126,20 +126,21 @@ dans chaque table.
 ### Choisir le nom de l'ICP
 
 Chaque table peut afficher l'ICP sous un autre nom : le libellé complet dans l'une, un
-nom court dans l'autre. **L'ICP s'affiche par** propose :
+nom court dans l'autre. **L'ICP s'affiche par** propose toutes les colonnes de
+`TD_Indicateurs`, sous leur nom :
 
-| Choix | Ce que montre le segment |
+| Colonne choisie | Ce que montre le segment |
 |---|---|
-| **le nom de sa mesure** | `Weight` |
-| **le libellé commun** | La colonne des réglages communs, `libelle_indicateur` |
-| **la colonne …** | N'importe quelle autre colonne de la table des libellés |
+| La clé, `mesure` | Le nom de la mesure, `Weight` |
+| La colonne des réglages communs, `libelle_indicateur` | Le libellé, `Poids`. C'est le choix par défaut : la table suit alors les réglages communs |
+| N'importe quelle autre | Sa valeur, comme un nom court |
 
 ```json
 { "name": "P_Indicateurs_court", "rows": "kpi", "labelColumn": "nom_court" }
 ```
 
-- Le choix est grisé quand aucune rangée n'affiche l'ICP : il faut **l'ICP** dans
-  **Chaque rangée affiche** ou dans **La rangée de base affiche**.
+- Le choix ne sert que si une rangée affiche l'ICP : **l'ICP** dans **Chaque rangée
+  affiche** ou dans **La rangée de base affiche**. Il reste choisissable sinon.
 - Une case vide dans la colonne choisie donne le nom de la mesure.
 - La liste vient du **modèle**. Une colonne ajoutée à l'Excel y paraît après avoir
   actualisé `TD_Indicateurs` dans Power BI Desktop et enregistré. Une colonne choisie que

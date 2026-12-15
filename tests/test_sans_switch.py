@@ -10,8 +10,9 @@ orphelines — retirées si « Supprimer les orphelines » est coché, gardées
 sinon — et le journal le dit en clair. Un bloc « switch » resté dans le
 config est ignoré.
 
-Travaille sur une COPIE du projet de démonstration (qui a encore ses mesures
-Switch).
+Travaille sur une COPIE du projet de démonstration, où l'on pose d'abord des
+mesures Switch telles que l'ancien générateur les écrivait : le projet réel
+n'en a plus.
 """
 
 from __future__ import annotations
@@ -27,9 +28,9 @@ from pathlib import Path
 
 FIT = Path(__file__).resolve().parent.parent
 # les projets Power BI vivent HORS de l'outil (cf. moteurs/chemins.py)
-PBI = FIT.parent / "PowerBI"
-if os.environ.get("PBIDOUILLE_PROJETS", "").strip():
-    PBI = Path(os.environ["PBIDOUILLE_PROJETS"].strip())
+PBI = FIT.parent / "PowerBI_tests"   # copie figée, cf. tests/_fixture.py
+if os.environ.get("PBIDOUILLE_PROJETS_TESTS", "").strip():
+    PBI = Path(os.environ["PBIDOUILLE_PROJETS_TESTS"].strip())
 sys.path.insert(0, str(FIT / "bidouille" / "moteurs"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _fixture import exiger_projet, PROJET_DEMO   # noqa: E402
@@ -58,7 +59,40 @@ def copie(nom):
     rmtree(c)
     c.mkdir(parents=True)
     shutil.copytree(PBI / (PROJ + ".SemanticModel"), c / (PROJ + ".SemanticModel"))
+    poser_switch(c)
     return c
+
+
+# ce que l'ancien générateur écrivait : la mesure Switch et ses variations,
+# reconnues à leur annotation MeasureVariation
+SWITCH_TMDL = (
+    "\tmeasure 'Switch KPI' =\n"
+    "\t\t\tSWITCH(SELECTEDVALUE('TD_KPI'[mesure]),\n"
+    "\t\t\t    \"Total Steps\", [Total Steps],\n"
+    "\t\t\t    BLANK()\n"
+    "\t\t\t)\n"
+    "\t\tdisplayFolder: _switch\n"
+    "\t\tlineageTag: test-switch-kpi\n\n"
+    "\t\tannotation MeasureVariation = switch|Switch KPI\n\n"
+    "\tmeasure 'Switch KPI 7d avg' =\n"
+    "\t\t\tAVERAGEX(\n"
+    "\t\t\t    DATESINPERIOD('dim_Date'[Date], MAX('dim_Date'[Date]), -7, DAY),\n"
+    "\t\t\t    [Switch KPI]\n"
+    "\t\t\t)\n"
+    "\t\tdisplayFolder: _switch\\_7d avg\n"
+    "\t\tlineageTag: test-switch-7d\n\n"
+    "\t\tannotation MeasureVariation = Switch KPI|7d avg\n\n"
+    "\tmeasure 'Switch KPI PY' = CALCULATE([Switch KPI], SAMEPERIODLASTYEAR('dim_Date'[Date]))\n"
+    "\t\tdisplayFolder: _switch\\_PY\n"
+    "\t\tlineageTag: test-switch-py\n\n"
+    "\t\tannotation MeasureVariation = Switch KPI|PY\n\n")
+
+
+def poser_switch(c):
+    t = c / (PROJ + ".SemanticModel") / "definition" / "tables" / "_mesures.tmdl"
+    texte = t.read_text(encoding="utf-8")
+    coupe = texte.find("\tpartition ")
+    t.write_text(texte[:coupe] + SWITCH_TMDL + texte[coupe:], encoding="utf-8")
 
 
 def mesures_switch(c):
@@ -72,7 +106,7 @@ conf = json.loads((PBI / "measures_config.json").read_text(encoding="utf-8"))
 conf["switch"] = {"enabled": True, "name": "Switch KPI",
                   "selector": "'TD_KPI'[mesure]", "displayFolder": "_switch"}
 
-print("1. le modèle de démonstration a encore ses mesures Switch")
+print("1. le modèle porte des mesures Switch d'une version précédente")
 c = copie("pbid_sans_switch_garde")
 avant = mesures_switch(c)
 check(f"au départ : {len(avant)} mesure(s) Switch générées", len(avant) > 0)

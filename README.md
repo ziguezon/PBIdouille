@@ -2234,6 +2234,7 @@ Excel, trop peu pour montrer des connecteurs variés et des requêtes en chaîne
                      TD_Indicateurs.xlsx, measures_config.json,
                      propagation.json, catalogue_variations.json,
                      _backupsPBIdouille\
+  PowerBI_tests\     la copie figée de PowerBI\ que lisent les tests
   Autres outils\     recettes SVG, scripts autonomes : hors de l'app
   Archives\          anciens paquets
 ```
@@ -2242,8 +2243,9 @@ Les deux dossiers sont **frères** : l'outil ne pose plus rien à côté de lui,
 et un dossier de projets ne contient plus de code. `bidouille\moteurs\chemins.py`
 est le **seul** endroit qui connaît cette disposition — le projet ouvert par
 défaut, le point de départ des boîtes de dialogue, la bibliothèque de
-variations par défaut, les lignes de commande des moteurs et les tests passent
-tous par lui. Les projets ailleurs ? `PBIDOUILLE_PROJETS=<dossier>`.
+variations par défaut et les lignes de commande des moteurs passent tous par
+lui ; les tests, eux, lisent leur copie figée (cf. [Tests](#tests)). Les
+projets ailleurs ? `PBIDOUILLE_PROJETS=<dossier>`.
 
 Il sait aussi **quel rapport et quel modèle** ouvrir : ceux que déclarent le
 `.pbip` (`artifacts` → `report.path`) et le `definition.pbir` du rapport
@@ -2430,7 +2432,18 @@ pousser sur `stable`.
 `py tests/lancer_tests.py` lance chaque suite dans son propre interpréteur et
 compte les scripts réussis, ignorés et échoués. Une suite qui travaille sur le
 projet de démonstration est **ignorée**, pas réussie, quand ce projet manque :
-il vit hors du dépôt (cf. `PBIDOUILLE_PROJETS`).
+il vit hors du dépôt.
+
+Les suites ne lisent pas `PowerBI\` mais une **copie figée**, `PowerBI_tests\`,
+à côté de lui (ou le dossier que désigne `PBIDOUILLE_PROJETS_TESTS`). Le vrai
+projet change au fil du travail : une cible ou un visuel de plus suffisait à
+faire échouer des tests écrits contre son état d'un jour, sans qu'aucun code
+ait bougé. `py tests/figer_projet_demo.py` crée la copie ;
+`--refaire` la remplace par l'état actuel, après quoi on relance la suite tout
+de suite, puisque ce que les tests voient vient de changer. Les suites qui ont
+besoin d'un état précis le fabriquent sur leur propre copie temporaire (retirer
+les cibles, poser d'anciennes mesures Switch, retirer une mesure à régénérer)
+plutôt que de compter sur ce que le projet contient ce jour-là.
 
 GitHub Actions lance la même commande, hors écran, pour chaque PR et chaque
 poussée vers `experimental` et `stable` : sous Ubuntu et Windows avec PyQt5 et

@@ -60,13 +60,13 @@ from pathlib import Path
 
 FIT = Path(__file__).resolve().parent.parent
 # les projets Power BI vivent HORS de l'outil (cf. moteurs/chemins.py)
-PBI = FIT.parent / "PowerBI"
-if os.environ.get("PBIDOUILLE_PROJETS", "").strip():
-    PBI = Path(os.environ["PBIDOUILLE_PROJETS"].strip())
+PBI = FIT.parent / "PowerBI_tests"   # copie figée, cf. tests/_fixture.py
+if os.environ.get("PBIDOUILLE_PROJETS_TESTS", "").strip():
+    PBI = Path(os.environ["PBIDOUILLE_PROJETS_TESTS"].strip())
 sys.path.insert(0, str(FIT / "bidouille"))
 sys.path.insert(0, str(FIT / "bidouille" / "moteurs"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _fixture import exiger_projet, PROJET_DEMO, ajouter_cibles   # noqa: E402
+from _fixture import exiger_projet, PROJET_DEMO, ajouter_cibles, retirer_cibles  # noqa: E402
 
 exiger_projet(PBI, PROJET_DEMO, "measures_config.json")
 
@@ -211,8 +211,13 @@ check("le KPI le plus LONG gagne (« Total Steps Goal » n'est pas du Total "
                           ["Total Steps Goal", "Total Steps"]) == "Total Steps Goal")
 check("le Reel porte le nom que lui donne le parametre de champ",
       pc.libelle_reel(rev) == "Réel")
-colonnes = pc.analyser(PBI / (PROJ + ".Report"), field_parameter=FP,
+# sur une copie sans les cibles du projet : une colonne « Cible » viendrait du
+# parametre de champ, pas du config, et cette verification porte sur le config
+_sc = copie("colonnes")
+retirer_cibles(_sc / (PROJ + ".SemanticModel"))
+colonnes = pc.analyser(_sc / (PROJ + ".Report"), field_parameter=FP,
                        branches=["YTD"], variations=VARIATIONS)["variations"]
+rmtree(_sc)
 print("   colonnes de la grille :", colonnes)
 check("la grille montre TOUTES les variations du config, dans le parametre "
       "de champ ou non", {"sparkline", "CF Δ 30d", "CF YoY %"} <= set(colonnes)

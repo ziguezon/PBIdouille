@@ -26,7 +26,8 @@ catalogue_variations.json
 # <rapport>.propagation.json, lu en repli
 propagation.json
 *.propagation.json
-# la carte des visuels à figer, partagée de la même façon
+# la carte des visuels à figer : elle vit dans le dossier .Report de chaque
+# copie (déjà exclu) ; l'ancien fichier partagé, à côté du .pbip
 figer.json
 
 # --- hors périmètre : ce dépôt ne porte que l'APPLICATION ---

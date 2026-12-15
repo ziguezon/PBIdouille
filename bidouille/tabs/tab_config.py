@@ -1125,9 +1125,9 @@ class ConfigTab(QWidget):
         self._loading = False
 
     def _fp_colonnes_libelle(self) -> None:
-        """Ce que « L'ICP s'affiche par » propose : les colonnes de la table de
-        correspondance telles que le MODÈLE les connaît (le LOOKUPVALUE les y
-        lit), sauf la clé, qui est le nom de la mesure."""
+        """Ce que « L'ICP s'affiche par » propose : toutes les colonnes de la
+        table de correspondance telles que le MODÈLE les connaît (le
+        LOOKUPVALUE les y lit) ; la clé y donne le nom de la mesure."""
         table = self.g_lkp_table.text().strip() or "TD_Indicateurs"
         cle = self.g_lkp_key.text().strip() or "mesure"
         colonnes: dict = {}
@@ -1139,7 +1139,7 @@ class ConfigTab(QWidget):
                 colonnes = {}
         self.g_fp_tables.set_colonnes(
             self.g_lkp_label.text().strip() or "libelle_indicateur",
-            [c for c in colonnes if c.casefold() != cle.casefold()])
+            list(colonnes), cle)
 
     def _commit_fp(self) -> None:
         self._fp_vers(self._config)

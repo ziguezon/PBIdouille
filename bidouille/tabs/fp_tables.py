@@ -62,7 +62,7 @@ class EditeurTablesParametre(QWidget):
         self._specs: list = []
         self._vocab = {"kpis": [], "variations": [], "branches": []}
         self._base_label = "Réel"
-        self._col_commune, self._colonnes = "", []
+        self._col_commune, self._colonnes, self._cle = "", [], "mesure"
         self._loading = False
         self._courant = -1
 
@@ -144,10 +144,11 @@ class EditeurTablesParametre(QWidget):
 
         self.cmb_libelle = QComboBox()
         self.cmb_libelle.setToolTip(
-            "Le nom sous lequel l'ICP paraît, là où une rangée l'affiche :\n"
-            "celui de sa mesure, le libellé commun, ou n'importe quelle colonne\n"
-            "de la table de correspondance (TD_Indicateurs), comme un nom court.\n"
-            "Grisé quand aucune rangée n'affiche l'ICP (réglages juste au-dessus).\n\n"
+            "La colonne de la table de correspondance (TD_Indicateurs) dont\n"
+            "l'ICP prend le nom, là où une rangée l'affiche : la clé donne le nom\n"
+            "de sa mesure, les autres un libellé, un nom court…\n"
+            "Sans effet tant qu'aucune rangée n'affiche l'ICP (réglages juste\n"
+            "au-dessus).\n\n"
             "Une case vide de la colonne choisie retombe sur le nom de la mesure.\n"
             "La liste vient du modèle : une colonne ajoutée à l'Excel y paraît\n"
             "après une actualisation enregistrée dans Power BI Desktop.")
@@ -224,33 +225,48 @@ class EditeurTablesParametre(QWidget):
         self.cmb_base.setItemText(0, "« " + self._base_label + " »")
         self._maj_usage()
 
-    def set_colonnes(self, commune, colonnes) -> None:
-        """Les noms que « L'ICP s'affiche par » propose : `commune`, la colonne
-        des réglages communs, et `colonnes`, celles de la table de
-        correspondance dans le modèle."""
-        if (commune, list(colonnes)) == (self._col_commune, self._colonnes):
+    def set_colonnes(self, commune, colonnes, cle="mesure") -> None:
+        """Les colonnes que « L'ICP s'affiche par » propose : `colonnes`, celles
+        de la table de correspondance dans le modèle ; `cle`, celle qui porte
+        le nom de la mesure ; `commune`, celle des réglages communs."""
+        etat = (commune, list(colonnes), cle)
+        if etat == (self._col_commune, self._colonnes, self._cle):
             return
-        self._col_commune, self._colonnes = commune, list(colonnes)
+        self._col_commune, self._colonnes, self._cle = etat
         self._afficher(self._courant)
 
     def _remplir_libelles(self, choisie, libelle) -> None:
         """`choisie` : la colonne propre à la table ("" = la commune) ;
-        `libelle` : faux = le nom de la mesure. Une colonne que le modèle n'a
-        pas reste choisie, et le dit."""
+        `libelle` : faux = le nom de la mesure.
+
+        Le menu ne montre que des noms de colonnes, dans l'ordre du modèle. Deux
+        d'entre elles portent un sens déjà connu du config : la clé, c'est le
+        nom de la mesure (donnée None, kpiLabel faux, sans LOOKUPVALUE) ; la
+        colonne commune garde la donnée "", pour qu'une table qui n'a rien
+        choisi suive les réglages communs et produise le même DAX qu'avant.
+        Une colonne que le modèle n'a pas reste choisie, et le dit."""
         c = self.cmb_libelle
         avant, self._loading = self._loading, True
         c.clear()
-        c.addItem("le nom de sa mesure", None)
-        c.addItem("le libellé commun" + (f" ({self._col_commune})"
-                                         if self._col_commune else ""), "")
-        noms = {x.casefold(): x for x in self._colonnes}
-        for x in self._colonnes:
-            c.addItem(f"la colonne {x}", x)
-        if choisie and choisie.casefold() not in noms:
-            c.addItem(f"la colonne {choisie} (absente du modèle)", choisie)
+        cle = (self._cle or "mesure").casefold()
+        commune = (self._col_commune or "").casefold()
+        colonnes = list(self._colonnes)
+        # sans modèle lisible, les deux colonnes que le config connaît déjà
+        for x in (self._col_commune, self._cle):
+            if x and x.casefold() not in {y.casefold() for y in colonnes}:
+                colonnes.append(x)
+        noms = {}
+        for x in colonnes:
+            f = x.casefold()
+            data = None if f == cle else "" if f == commune else x
+            c.addItem(x, data)
+            noms[f] = data
+        if libelle and choisie and choisie.casefold() not in noms:
+            c.addItem(f"{choisie} (absente du modèle)", choisie)
             noms[choisie.casefold()] = choisie
-        voulue = None if not libelle else noms.get(choisie.casefold(), "")
-        c.setCurrentIndex(next(i for i in range(c.count()) if c.itemData(i) == voulue))
+        voulue = None if not libelle else noms.get((choisie or commune).casefold(), "")
+        i = c.findData(voulue)
+        c.setCurrentIndex(i if i >= 0 else 0)
         self._loading = avant
 
     def load(self, specs) -> None:
@@ -429,9 +445,6 @@ class EditeurTablesParametre(QWidget):
         # en « par KPI », toutes les rangées montrent déjà le KPI
         self.cmb_base.setEnabled(not par_kpi)
         self.lbl_base.setEnabled(not par_kpi)
-        montre = par_kpi or self.cmb_base.currentData() == "kpi"
-        self.cmb_libelle.setEnabled(montre)
-        self.lbl_libelle.setEnabled(montre)
         self._maj_usage()
 
     def _maj_usage(self) -> None:

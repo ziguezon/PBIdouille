@@ -12,14 +12,23 @@ proprement en disant ce qui manque et comment le fournir.
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
-# le dossier des projets Power BI, frère de l'outil (cf. moteurs/chemins.py)
+# Les tests lisent une COPIE FIGÉE des projets, PowerBI_tests\, sœur de
+# PowerBI\ : le vrai projet change au fil du travail, et des tests écrits
+# contre son état d'un jour échouaient dès qu'on y ajoutait une cible ou un
+# visuel. tests/figer_projet_demo.py crée ou rafraîchit cette copie.
+# PBIDOUILLE_PROJETS_TESTS désigne un autre dossier.
+PROJETS = Path(os.environ.get("PBIDOUILLE_PROJETS_TESTS", "").strip()
+               or Path(__file__).resolve().parents[2] / "PowerBI_tests")
+# l'app et les moteurs lancés par les tests (chemins.PROJETS) la lisent aussi
+os.environ["PBIDOUILLE_PROJETS"] = str(PROJETS)
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bidouille" / "moteurs"))
 import chemins                                      # noqa: E402
 
-PROJETS = chemins.PROJETS
 PROJET_DEMO = chemins.PROJET_DEMO
 
 
@@ -34,11 +43,38 @@ def exiger_projet(racine, nom: str = PROJET_DEMO, *fichiers):
         return True
     print("IGNORE : le projet de demonstration est absent de " + str(racine))
     print("   manque : " + ", ".join(manque))
-    print("   Ces suites travaillent sur une COPIE d'un projet PBIP reel ; il")
-    print("   n'est pas versionne (le depot ne porte que l'outil). Pose un")
-    print("   projet PBIP dans " + str(PROJETS) + ", nomme « " + nom + " »,")
-    print("   ou lance les tests depuis ton dossier de travail.")
+    print("   Ces suites travaillent sur une copie figee d'un projet PBIP reel ;")
+    print("   elle n'est pas versionnee (le depot ne porte que l'outil). La creer")
+    print("   avec : py tests/figer_projet_demo.py (copie de PowerBI vers")
+    print("   PowerBI_tests), ou poser un projet « " + nom + " » dans " + str(PROJETS) + ".")
     sys.exit(0)
+
+
+def retirer_cibles(semantic_dir, calcul="Cible"):
+    """Retire d'une COPIE du modèle les cibles que le projet porte déjà : les
+    mesures « … cible… » et leurs lignes « Cible » dans les paramètres de
+    champ. Pour les tests qui posent leurs propres cibles et ont besoin de
+    savoir quels KPI n'en ont pas : le projet réel en gagne au fil du travail.
+    Rend les noms de mesures retirés."""
+    import re
+    tables = Path(semantic_dir) / "definition" / "tables"
+    retirees = []
+    tmdl = tables / "_mesures.tmdl"
+    texte = tmdl.read_text(encoding="utf-8")
+    mot = calcul.lower()
+    bloc = re.compile(r"^\tmeasure '([^']* " + re.escape(mot) + r"[^']*)'.*?(?=^\t(?!\t)|\Z)",
+                      re.M | re.S)
+    retirees = bloc.findall(texte)
+    tmdl.write_text(bloc.sub("", texte), encoding="utf-8")
+    ligne = re.compile(r"^[^\n]*, \"" + re.escape(calcul) + r"\", \"[^\n]*\n", re.M)
+    for fp in tables.glob("*.tmdl"):
+        t = fp.read_text(encoding="utf-8")
+        t2 = ligne.sub("", t)
+        # la dernière ligne retirée laisse une virgule devant l'accolade
+        t2 = re.sub(r",(\s*\n\t*\})", r"\1", t2)
+        if t2 != t:
+            fp.write_text(t2, encoding="utf-8")
+    return retirees
 
 
 def ajouter_cibles(semantic_dir, kpis, field_parameter="P_Indicateurs_parCalcul",

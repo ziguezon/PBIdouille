@@ -37,9 +37,9 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 FIT = Path(__file__).resolve().parent.parent
 # les projets Power BI vivent HORS de l'outil (cf. moteurs/chemins.py)
-PBI = FIT.parent / "PowerBI"
-if os.environ.get("PBIDOUILLE_PROJETS", "").strip():
-    PBI = Path(os.environ["PBIDOUILLE_PROJETS"].strip())
+PBI = FIT.parent / "PowerBI_tests"   # copie figée, cf. tests/_fixture.py
+if os.environ.get("PBIDOUILLE_PROJETS_TESTS", "").strip():
+    PBI = Path(os.environ["PBIDOUILLE_PROJETS_TESTS"].strip())
 sys.path.insert(0, str(FIT))
 sys.path.insert(0, str(FIT / "bidouille"))
 sys.path.insert(0, str(FIT / "bidouille" / "moteurs"))
@@ -150,8 +150,8 @@ choisir("P_Indicateurs_parCalcul_baseKPI")
 check("base = KPI pour la table mixte",
       ed.cmb_base.currentData() == "kpi" and ed.cmb_base.isEnabled())
 choisir("P_Indicateurs_parCalcul")
-check("table par calcul : la case libellé est grisée (rien n'affiche le KPI)",
-      not ed.cmb_libelle.isEnabled())
+check("table par calcul : la colonne du libellé reste choisissable",
+      ed.cmb_libelle.isEnabled())
 
 print("4. ajouter, dupliquer, retirer, renommer, filtrer")
 reponses = iter(["P_seul_YTD", "P_Indicateurs_parKPI_copie"])
